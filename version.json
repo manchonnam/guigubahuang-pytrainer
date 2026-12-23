@@ -1,0 +1,17 @@
+{
+ "version": "1.1.0",
+ "notes": "파이썬 없이 실행되는 EXE로 배포",
+ "files": {
+  "engine.py": "2211831544f1f3c7fa52d130e268aae089132c6dd214fb880c7e0d2047b611e3",
+  "diag.py": "34fa11f15a25987591d343cf2639388e90a2804acfa279b3d9a78bc156972797",
+  "mods.py": "e7383ee8c42a5dc7abeb8e5d2828d3fea3816cb8170371e6a8faae9c0b40ba87",
+  "mod_korean.py": "e24bb94f84c8d391bcae32726bf238bdc1d15ea77004ae52d1061e16d8a0f972",
+  "trainer.pyw": "2a80a5201c2197aa9e76cfdb21c72e5bc4eaa69d3b5dcba3c0ddc6af6ca657ee",
+  "updater.py": "0a69089c73a130fbe82d69c8c69d17753e1054d6806a92d88b2a45f57d0fcd61",
+  "publish.py": "ba7bd69920a84bf842c15cdda1a2bdf39f906f71c0f5f1f96b9b6720a3eb7c92",
+  "korean.json": "66a2389932a7d888b788f8475557ed3fd75ac5144f1656ee67c566ad74df6117"
+ },
+ "exe": {
+  "sha256": "309bf708b79a8a141d3c126dc4f6906c5cf957257f2beeae8e12cac5d0fbe381"
+ }
+}
