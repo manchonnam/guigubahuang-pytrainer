@@ -281,7 +281,7 @@ class Settings:
         self.d = {"options": {}, "geometry": "", "speed_on": False, "speed": 2.0, "tab": 0, "count": 1, "drop_rate": 100.0, "mod_only": {},
                   "kind": "전체", "grade": "내 경지", "quality": QUALITY[5], "extra": "호요", "npc_view": NPC_VIEWS[0],
                   "theme": "블랙", "auto_update": True, "map_speed": 6.0, "train_rate": 10, "heart_rate": 10, "view_range": 20, "view_base": None, "far_view": 3.0, "money": "100000", "level": LEVELS[0], "relic": RELICS[1],
-                  "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "school": "전체", "item_group": "전체", "item_sub": "전체",
+                  "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "school": "전체", "item_group": "전체", "item_sub": "전체", "item_realm": "전체",
                   "luck_group": "전체", "luck_grade": "전체", "sort": {}}
         try:
             with open(STATE, encoding="utf-8") as f:
@@ -424,6 +424,8 @@ class Worker(threading.Thread):
         self.stop = False
         self.last_err = ""
         self.last_speed = 0.0
+        self.healed = False        # 멈춘 타이머를 확인했는지
+        self.my_grade, self.grade_at = 1, 0.0        # 주인공 경지 (설명의 수치를 계산할 때 씀)
         self.on_fates, self.fates_at = None, 0.0     # 고른 운명의 설명을 모를 때 목록을 받아 갈 함수
         self.map_speed, self.far_view, self.tuned = 6.0, 3.0, False      # tuned: 지도 값을 바꿔 둔 상태
 
@@ -473,7 +475,8 @@ class Worker(threading.Thread):
     def fates(self):
         """선천운명 목록: [(번호, 이름, 설명, 모드, 등급)]. 세이브를 불러오기 전에도 읽을 수 있다"""
         idx = ModIndex(find_game(find_pid()))
-        return [(i, clean(a), clean(b), idx.tag(TABLES["lucks"][5], i, k), x[1]) for i, a, b, k, x in self.eng.load_names()["lucks"] if x[0] == 1]
+        rows = self.eng.load_names()["lucks"]
+        return [(i, clean(a), clean(self.eng.values.text(b)), idx.tag(TABLES["lucks"][5], i, k), x[1]) for i, a, b, k, x in rows if x[0] == 1 and a != NONAME]
 
     def _korean(self, on):
         """한글 패치를 켜고 끈다. 게임의 문구 표가 아직 준비되지 않았으면 False (다음 차례에 다시 시도)"""
@@ -522,6 +525,7 @@ class Worker(threading.Thread):
         if not e.check_alive():
             self.applied, self.failed, self.drop_applied, self.rates_applied = {}, set(), None, None
             self.ready_since, self.names_done, self.speed_dirty, self.tuned = None, False, False, False
+            self.healed = False
             try:
                 ok = e.attach()
             except TrainerError:
@@ -551,6 +555,10 @@ class Worker(threading.Thread):
         if now - self.ready_since < 2.0:      # 불러온 직후 안정될 때까지 대기
             return
         self.post("status", ("on", "연결됨 · 적용 중"))
+        if not self.healed:
+            self.healed = True
+            if e.heal_timers():
+                self.post("log", "멈춰 있던 게임 타이머를 되살렸습니다.")
         if self.drop_applied != self.drop_rate:
             v = self.drop_rate
             e.set_drop_rate(v)
@@ -587,6 +595,12 @@ class Worker(threading.Thread):
                     self.post("view", v)
             except TrainerError:
                 pass      # 설명에 쓰는 값일 뿐이라 못 읽어도 그대로 둔다
+        if now - self.grade_at > 2:      # 돌파하면 설명의 수치도 새 경지에 맞춘다
+            self.grade_at = now
+            g = e.player_grade()
+            if g != self.my_grade:
+                self.my_grade = g
+                self.post("mygrade", g)
 
 
 class App:
@@ -604,6 +618,7 @@ class App:
         self.gtrees = []      # 등급 색을 쓰는 목록들
         self.picker = self.picker_job = None      # 선천 운명을 고르는 창
         self.data, self.grade_names, self.mods = {}, {}, None
+        self.my_grade = 1
         self.martial, self.npcs, self.places, self.rows = [], [], [], {}
         self.people, self.person, self.face_job = [], None, None      # person: 능력치 탭에서 고른 인물의 ID (주인공은 빈 글자)
         self.added = {}
@@ -993,9 +1008,10 @@ class App:
         self.nb.add(p, text="아이템")
         bar = ttk.Frame(p)
         bar.pack(fill="x", pady=(0, 8))
+        self.item_realm = tk.StringVar(value=self.st.d["item_realm"])
         self.item_group, self.item_sub, self.itypes = tk.StringVar(value=self.st.d["item_group"]), tk.StringVar(value=self.st.d["item_sub"]), {}
         self.iq, self.itree = self._table(p, bar, "items", self._fill_items,
-                                          (("ID", 90), ("종류", 100), ("등급", 60), ("이름", 170), ("모드(추가·수정)", 140), ("설명", 280)))
+                                          (("ID", 80), ("종류", 85), ("등급", 55), ("이름", 150), ("경지", 55), ("효과", 170), ("모드(추가·수정)", 115), ("설명", 200)))
 
         def group():
             self.item_sub.set("전체")      # 큰 분류가 바뀌면 세부 종류는 처음부터
@@ -1004,17 +1020,20 @@ class App:
         def save():
             self.st.set("item_group", self.item_group.get())
             self.st.set("item_sub", self.item_sub.get())
+            self.st.set("item_realm", self.item_realm.get())
             self._item_subs()
             self._fill_items()
         ttk.Label(bar, text="종류").pack(side="left")
         self._combo(bar, self.item_group, ["전체"] + list(ITEM_GROUPS), 11, group)
         ttk.Label(bar, text="세부").pack(side="left")
         self.sub_box = self._combo(bar, self.item_sub, ["전체"], 13, save)
+        ttk.Label(bar, text="경지").pack(side="left")
+        self.realm_box = self._combo(bar, self.item_realm, ["전체"], 7, save)
         ttk.Label(bar, text="개수").pack(side="left", padx=(12, 4))
         self.count = tk.StringVar(value=str(self.st.d["count"]))
         ttk.Entry(bar, textvariable=self.count, width=7).pack(side="left")
         ttk.Button(bar, text="선택한 아이템 추가", command=self._add_item).pack(side="left", padx=8)
-        RowTip(self, self.itree, lambda r: self._about(r, r[4][0] if r[4] else 0, self._item_kind(r)))
+        RowTip(self, self.itree, lambda r: self._about(r, r[4][0] if r[4] else 0, " · ".join(x for x in (self._item_kind(r), self._realm(r)) if x), self._effect(r)))
         self.itree.bind("<Double-1>", lambda e: self._add_item())
 
     def _tab_lucks(self):
@@ -1036,7 +1055,7 @@ class App:
         self._combo(bar, self.luck_group, ["전체"] + LUCK_GROUPS, 9, save)
         ttk.Label(bar, text="등급").pack(side="left")
         self._combo(bar, self.luck_grade, LUCK_GRADES, 6, save).pack_configure(padx=(4, 12))
-        RowTip(self, self.ltree, lambda r: self._about(r, self._luck_level(r[0]), self._luck_kind(r)))
+        RowTip(self, self.ltree, lambda r: self._about(self._told(r), self._luck_level(r[0]), self._luck_kind(r), self._terms(r)))
         ttk.Button(bar, text="모든 운명", command=self._all_lucks).pack(side="left")
         ttk.Button(bar, text="보유 중", command=self._my_lucks).pack(side="left", padx=6)
         ttk.Button(bar, text="추가", command=lambda: self._luck(True)).pack(side="left")
@@ -1061,17 +1080,17 @@ class App:
                 self.st.set(k, getattr(self, k).get())
             self._fill_martial()
         self.mq, self.mtree = self._table(p, bar, "martial", self._fill_martial,
-                                          (("ID", 90), ("종류", 60), ("계열", 55), ("이름", 170), ("모드(추가·수정)", 140), ("설명", 280)))
+                                          (("ID", 90), ("종류", 60), ("계열", 55), ("이름", 170), ("경지", 120), ("모드(추가·수정)", 140), ("설명", 280)))
         ttk.Label(bar, text="종류").pack(side="left")
         self._combo(bar, self.kind, KINDS, 6, save)
         ttk.Label(bar, text="계열").pack(side="left")
         self._combo(bar, self.school, ["전체"] + list(SCHOOLS.values()) + ["기타"], 5, save)
-        ttk.Label(bar, text="경지").pack(side="left")
+        ttk.Label(bar, text="넣을 경지").pack(side="left")
         self.grade_box = self._combo(bar, self.grade, ["내 경지"], 9, save)
         ttk.Label(bar, text="품질").pack(side="left")
         self._combo(bar, self.quality, QUALITY, 7, save)
         ttk.Button(bar, text="비급 추가", command=self._add_martial).pack(side="left", padx=6)
-        RowTip(self, self.mtree, lambda r: self._about(r, 0, r[5] + " · " + school(r)))
+        RowTip(self, self.mtree, lambda r: self._about(self._told(r), 0, " · ".join(x for x in (r[5], school(r), self._realms(r), self._basis(r) if "&" in r[2] else "") if x), self._terms(r)))
         self.mtree.bind("<Double-1>", lambda e: self._add_martial())
 
     def _tab_npc(self):
@@ -1140,7 +1159,7 @@ class App:
         bar.pack(fill="x", pady=(0, 6))
         self.extra = tk.StringVar(value=self.st.d["extra"])
         self.eq, self.etree = self._table(right, bar, None, self._fill_extra, (("ID", 70), ("이름", 120), ("모드", 80), ("설명", 120)), "extra")
-        RowTip(self, self.etree, self._about)
+        RowTip(self, self.etree, lambda r: self._about(self._told(r), more=self._terms(r)))
         self._combo(bar, self.extra, list(EXTRA), 9, lambda: (self.st.set("extra", self.extra.get()), self._fill_extra()))
         ttk.Button(bar, text="추가", command=self._add_extra).pack(side="left")
 
@@ -1721,10 +1740,43 @@ class App:
         self.worker.do(run, done)
 
     @staticmethod
-    def _about(r, grade=0, kind=""):
-        """목록 한 줄의 설명: 이름, 등급·종류·모드, 전체 설명"""
+    def _about(r, grade=0, kind="", more=""):
+        """목록 한 줄의 설명: 이름, 등급·종류·모드, 전체 설명, more: 효과나 용어 풀이"""
         info = " · ".join(x for x in (kind, GRADE_NAME[grade] if 1 <= grade <= 7 else "", "모드: " + r[3] if r[3] else "") if x)
-        return "\n".join([r[1]] + ([info] if info else []) + ["", r[2].strip() or "설명이 없습니다."])
+        return "\n".join([r[1]] + ([info] if info else []) + ["", r[2].strip() or "설명이 없습니다."] + (["", more] if more else []))
+
+    @staticmethod
+    def _effect(r):
+        """아이템을 쓰거나 지녔을 때 오르는 수치"""
+        return r[4][4] if len(r[4]) > 4 else ""
+
+    def _basis(self, r=None):
+        """무예 설명의 수치를 어느 경지와 품질로 계산했는지"""
+        g, q = self._level_of(r)
+        return "%s, 품질 %d 기준" % (self.grade_names.get(g, "%d단계" % g), q)
+
+    def _level_of(self, r):
+        """(경지, 품질): 무예는 넣을 비급과 같은 것, 운명은 주인공 경지"""
+        if len(r) <= 5:
+            return self.my_grade, 0
+        lo, hi = r[4][1:3] if len(r[4]) > 2 else (0, 0)
+        g = next((g for g, n in self.grade_names.items() if n == self.grade.get()), 0) or self.my_grade
+        return min(max(g, lo), hi if hi > 0 else 99), int(self.quality.get()[0])
+
+    def _told(self, r):
+        """설명의 자리표시를 실제 수치와 용어로 바꾼 행"""
+        if not re.search(r"[&$]", r[2]):
+            return r
+        return r[:2] + (clean(self.worker.eng.values.text(r[2], *self._level_of(r))),) + r[3:]
+
+    def _terms(self, r):
+        """설명에 나온 용어(유혈, 검참 …)의 풀이"""
+        v = self.worker.eng.values
+        out = []
+        for k in dict.fromkeys(re.findall(r"\$(\w+)\$", r[2])):
+            if v.terms.get(k + "_desc"):
+                out.append("· %s: %s" % (v.terms.get(k, k), clean(v.text(v.terms[k + "_desc"], *self._level_of(r)))))
+        return "\n".join(out)
 
     def _luck_kind(self, r):
         """운명의 구분. 역천개명은 게임의 역천개명 표에 있는 것, 선천·후천은 운명 종류(type) 1·2"""
@@ -1788,6 +1840,17 @@ class App:
         n = self.itypes.get(r[4][2], "") if len(r[4]) > 2 else ""
         return n or item_group(r)
 
+    def _realm(self, r):
+        """아이템의 경지 이름. 게임 자료에 경지가 없으면 빈칸"""
+        g = r[4][3] if len(r[4]) > 3 else 0
+        return self.grade_names.get(g, "%d단계" % g) if g > 0 else ""
+
+    def _realms(self, r):
+        """무예가 존재하는 경지의 범위 (예: 축기경~오도경)"""
+        lo, hi = r[4][1:3] if len(r[4]) > 2 else (0, 0)
+        a, b = (self.grade_names.get(g, "%d단계" % g) if g > 0 else "" for g in (max(lo, 1) if hi > 0 else lo, hi))
+        return a if a == b else "%s~%s" % (a, b)
+
     def _item_subs(self):
         """세부 종류 목록을 지금 고른 큰 분류에 있는 것으로 맞춘다"""
         g = self.item_group.get()
@@ -1797,9 +1860,9 @@ class App:
             self.item_sub.set("전체")
 
     def _fill_items(self):
-        g, k = self.item_group.get(), self.item_sub.get()
-        self._fill(self.itree, [r for r in self.items if g in ("전체", item_group(r)) and k in ("전체", self._item_kind(r))], self.iq,
-                   lambda r: (r[0], self._item_kind(r), grade_name(r[4][0] if r[4] else 0), r[1], r[3], r[2]), lambda r: r[3],
+        g, k, m = self.item_group.get(), self.item_sub.get(), self.item_realm.get()
+        self._fill(self.itree, [r for r in self.items if g in ("전체", item_group(r)) and k in ("전체", self._item_kind(r)) and m in ("전체", self._realm(r) or "없음")], self.iq,
+                   lambda r: (r[0], self._item_kind(r), grade_name(r[4][0] if r[4] else 0), r[1], self._realm(r), self._effect(r), r[3], r[2]), lambda r: r[3],
                    lambda r: r[4][0] if r[4] else 0, "3")
 
     def _fill_lucks(self):
@@ -1807,13 +1870,16 @@ class App:
         if self.mine is not None:
             rows = [self.names.get(i, (i, "(알 수 없음)", "", "")) for i in self.mine]
         g, k, level = self.luck_group.get(), self.luck_grade.get(), lambda r: self._luck_level(r[0])
-        rows = [r for r in rows if g in ("전체", self._luck_kind(r)) and k in ("전체", grade_name(level(r)))]
-        self._fill(self.ltree, rows, self.lq, lambda r: (r[0], self._luck_kind(r), grade_name(level(r)), r[1], r[3], r[2]), lambda r: r[3], level, "3")
+        # 게임에 이름이 없는 운명은 보유 중일 때만 보여 준다
+        rows = [r for r in rows if g in ("전체", self._luck_kind(r)) and k in ("전체", grade_name(level(r))) and (r[1] != NONAME or self.mine is not None)]
+        self._fill(self.ltree, rows, self.lq, lambda r: (r[0], self._luck_kind(r), grade_name(level(r)), r[1], r[3], self._told(r)[2]), lambda r: r[3], level, "3")
 
     def _fill_martial(self):
         k, s = self.kind.get(), self.school.get()
-        self._fill(self.mtree, [r for r in self.martial if k in ("전체", r[5]) and s in ("전체", school(r))], self.mq,
-                   lambda r: (r[0], r[5], school(r), r[1], r[3], r[2]), lambda r: r[3],
+        g = next((g for g, n in self.grade_names.items() if n == self.grade.get()), 0)      # 0 = 내 경지
+        self._fill(self.mtree, [r for r in self.martial if k in ("전체", r[5]) and s in ("전체", school(r))
+                                and (not g or r[4][1] <= g and (r[4][2] <= 0 or g <= r[4][2]))], self.mq,      # 고른 경지에 없는 무예는 뺀다
+                   lambda r: (r[0], r[5], school(r), r[1], self._realms(r), r[3], self._told(r)[2]), lambda r: r[3],
                    lambda r: int(self.quality.get()[0]), "3")      # 무예는 추가할 비급의 품질이 색을 정한다
 
     def _npc_mod(self, r):
@@ -1846,7 +1912,7 @@ class App:
 
     def _fill_extra(self):
         self._fill(self.etree, self.data.get(EXTRA.get(self.extra.get()), []), self.eq,
-                   lambda r: (r[0], r[1], r[3], r[2]), lambda r: r[3])
+                   lambda r: (r[0], r[1], r[3], self._told(r)[2]), lambda r: r[3])
 
     def _selected(self, tree):
         s = tree.selection()
@@ -2100,7 +2166,11 @@ class App:
                 k = SKILL_KIND.get(r[4][0]) if t == "skill" else (name, mt)
                 if k and r[1] != "(이름 없음)":
                     self.martial.append(r + k)
-        self.grade_box.configure(values=["내 경지"] + [n for _, n in sorted(self.grade_names.items())])
+        realms = [n for _, n in sorted(self.grade_names.items())]
+        self.grade_box.configure(values=["내 경지"] + realms)
+        self.realm_box.configure(values=["전체"] + realms + ["없음"])
+        if self.item_realm.get() not in realms + ["없음"]:
+            self.item_realm.set("전체")
         for f in (self._fill_items, self._fill_lucks, self._fill_martial, self._fill_npcs, self._fill_extra):
             f()
         n = sum(1 for rs in (self.items, self.lucks, self.martial) for r in rs if r[3])
@@ -2130,6 +2200,11 @@ class App:
                         return
                 elif k == "view":
                     self._show_view(v)
+                elif k == "mygrade":
+                    self.my_grade = v
+                    self._fill_martial()
+                    self._fill_lucks()
+                    self._fill_extra()
                 elif k == "names":
                     self._set_names(v)
                 elif k == "call":

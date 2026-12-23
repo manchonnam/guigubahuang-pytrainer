@@ -505,6 +505,9 @@ METHODS.update({
     "cameras": ("Camera", "get_allCameras", 0), "camTarget": ("Camera", "get_targetTexture", 0), "camRender": ("Camera", "Render", 0),
     "compObject": ("Component", "get_gameObject", 0), "pixels": ("Texture2D", "GetWritableImageData", 1), "pixelBytes": ("Texture2D", "GetRawImageDataSize", 0),
 })
+# 게임의 타이머 (멈췄을 때 다시 돌린다)
+UNITY["MonoBehaviour"] = ("UnityEngine.CoreModule", "UnityEngine")
+METHODS["TimerLoop"] = ("TimerMgr", "UpdateAllTime", 0)
 # 캐릭터 생성 화면의 외형
 METHODS.update({
     "SetDress": ("UICreatePlayerFacade/FacadeItemData", "SetValueInID", 1), "LookUpdate": ("UICreatePlayerFacade", "UpdateFacade", 1),
@@ -529,6 +532,7 @@ TYPED = {
     "RewardItem": ("WorldUnitData", "RewardItem", ("GameItemRewardData", "Boolean")),
     "GetComponent": ("Component", "GetComponent", ("Type",)),
     "goNew": ("GameObject", ".ctor", ("String",)), "AddComponent": ("GameObject", "AddComponent", ("Type",)), "Destroy": ("Object", "Destroy", ("Object",)),
+    "StartCoroutine": ("MonoBehaviour", "StartCoroutine", ("IEnumerator",)),
     "texNew": ("Texture2D", ".ctor", ("Int32", "Int32", "TextureFormat", "Boolean")), "readPixels": ("Texture2D", "ReadPixels", ("Rect", "Int32", "Int32")),
 }
 
@@ -586,6 +590,108 @@ for _f, _c, _a, _b, _n, _ in TABLES.values():
     OPT_FIELDS[_c + "Base"] = ["_allConfList"]
     OPT_FIELDS[_c + "Item"] = [x for x in (_a, _b) + _n if x]
 OPT_FIELDS["ConfRoleCreateFeatureItem"] += ["weight"]
+# 아이템의 경지(1 연기경 ~ 10 오도경, 0=없음)가 적힌 표: ConfMgr/Data 필드 -> (클래스, 경지 필드). 아이템 ID가 그대로 표의 ID다
+REALMS = {"itemPill": ("ConfItemPill", "grade"), "itemHorse": ("ConfItemHorse", "grade"), "ringBase": ("ConfRingBase", "grade"),
+          "artifactShape": ("ConfArtifactShape", "initGrade"), "itemRarityMaterials": ("ConfItemRarityMaterials", "grade"),
+          "itemFate": ("ConfItemFate", "requireGrade")}
+for _f, (_c, _a) in REALMS.items():
+    OPT_FIELDS["ConfMgr/Data"].append(_f)
+    OPT_FIELDS[_c + "Base"] = ["_allConfList"]
+    OPT_FIELDS.setdefault(_c + "Item", []).append(_a)
+# 설명의 수치와 아이템 효과가 적힌 표: ConfMgr/Data 필드 -> (클래스, 숫자 필드, 글자 필드)
+VALUE_TABLES = {
+    "battleSkillValue": ("ConfBattleSkillValue", ("colorBind",), ("key",) + tuple("value%d" % i for i in range(1, 11)) + ("valueScale",)),
+    "battleValueScale": ("ConfBattleValueScale", ("group", "grade", "color", "scale"), ()),
+    "roleEffect": ("ConfRoleEffect", (), ("value",)),
+    "battleEffect": ("ConfBattleEffect", ("typeID",), ("value1", "value2", "value3", "duration")),
+    "itemPill": ("ConfItemPill", ("effectType", "spCost", "applyCD"), ("effectValue",)),
+    "itemHorse": ("ConfItemHorse", (), ("effectValue",)),
+    "ringBase": ("ConfRingBase", ("capacity",), ("effectValue",)),
+    "itemHobby": ("ConfItemHobby", (), ("effectValue",)),
+    "itemRarityMaterials": ("ConfItemRarityMaterials", (), ("effect",)),
+    "artifactShape": ("ConfArtifactShape", ("hp", "atk", "def", "crit", "critV", "guard", "guardV", "pfr", "mfr", "durable"), ()),
+}
+for _f, (_c, _n, _s) in VALUE_TABLES.items():
+    if _f not in OPT_FIELDS["ConfMgr/Data"]:
+        OPT_FIELDS["ConfMgr/Data"].append(_f)
+    OPT_FIELDS[_c + "Base"] = ["_allConfList"]
+    OPT_FIELDS[_c + "Item"] = list(dict.fromkeys(OPT_FIELDS.get(_c + "Item", []) + list(_n + _s)))
+# 게임 글자표에 이름이 없거나 너무 긴 효과의 이름
+EFFECTS = {"life": "수명", "escapeCD": "도망 대기시간", "escapeLuck": "도망 시 행운", "escapeFsp": "도망 시 각력", "gradeGrowSucceed": "경지 돌파 성공률",
+           "furnaceDurable": "단로 내구도", "durable": "내구도", "basArtAll": "모든 기예 자질", "pfr": "공법 내성", "mfr": "영근 내성"}
+BATTLE = {"3": "atk", "4": "def", "5": "msp", "6": "hp", "7": "mp", "8": "sp"}      # 전투 효과 3001번이 바꾸는 능력치
+# 전투 단약 계열(효과 번호) -> [(값 이름, 표시 이름)]. 수치가 적힌 설명이 없어 게임의 값 표에서 직접 찾는다
+THROWN = {"30101": [("shwl", "위력")], "30102": [("hdz", "보호막")], "30107": [("hywl", "화염 위력")], "30108": [("drdywl", "적에게 주는 위력"), ("zjdywl", "자신이 받는 위력")]}
+
+
+class Values:
+    """설명 속 자리표시(&24111_dmg&, $s_jian$)를 게임과 같은 방법으로 실제 수치와 용어로 바꾼다.
+    grade: 경지(1~10), color: 품질(1~6, 0이면 품질 배율을 쓰지 않음)"""
+
+    def __init__(self):
+        self.keys, self.scale, self.terms = {}, {}, {}
+
+    def _raw(self, key, grade, color):
+        """(값 표의 행, 배율까지 적용한 원래 값). 표에 없으면 None"""
+        r = self.keys.get(key)
+        if not r:
+            return None
+        v = float(r[1][min(max(grade, 1), 10) - 1])
+        if r[0] and color:
+            v = v * self.scale.get((r[0], grade, color), 100) / 100
+        return r, v
+
+    @staticmethod
+    def _show(v, fmt):
+        """게임의 숫자 형식(f0, f2 …). 끝의 0은 뺀다"""
+        n = int(fmt[1:]) if re.fullmatch(r"f\d", fmt) else 2
+        q = 10 ** n
+        v = (-1 if v < 0 else 1) * int(abs(v) * q + 0.5 + 1e-6) / q
+        s = "%.*f" % (n, v)
+        s = s.rstrip("0").rstrip(".") if "." in s else s
+        return "0" if s in ("-0", "") else s
+
+    def calc(self, exp, grade=1, color=0):
+        """자리표시 하나의 값. 알 수 없으면 None"""
+        try:
+            got = self._raw("&" + exp, grade, color)
+            if got:
+                r, v = got
+                m = re.fullmatch(r"x([\d.]+)\|(f\d)", r[2])
+                return self._show(v * float(m[1]), m[2]) if m else self._show(v, "f2")
+            if "|" not in exp:
+                return None
+            v, fmt = None, "f2"
+            for i, p in enumerate(exp.split("|")):      # 왼쪽부터 차례로 계산: a|x b|/10000|f0
+                if i and re.fullmatch(r"f\d", p):
+                    fmt = p
+                    continue
+                op, name = (p[0], p[1:]) if i else ("", p)
+                got = self._raw("&" + name, grade, color)
+                x = got[1] if got else float(name)
+                if not i:
+                    v = x
+                elif op == "x":
+                    v *= x
+                elif op == "/":
+                    v /= x
+                elif op in "+-":
+                    v += x if op == "+" else -x
+                else:
+                    return None
+            return self._show(v, fmt)
+        except (ValueError, ZeroDivisionError):
+            return None
+
+    def text(self, s, grade=1, color=0):
+        """설명 글의 자리표시를 모두 바꾼다. 전투 중에야 정해지는 값은 ?로 둔다"""
+        if "&" in s:
+            s = re.sub(r"&([^&\s]+)&", lambda m: self.calc(m[1], grade, color) or "?", s)
+        if "$" in s:
+            s = re.sub(r"\$(\w+)\$", lambda m: self.terms.get(m[1], m[0]), s)
+        return s
+
+
 OPT_FIELDS["MapBuildBase"].append("allBuildSub")
 OPT_FIELDS["DataMgr"].append("dataGloble")
 OPT_FIELDS.setdefault("WorldUnitDynData", []).append("playerView")
@@ -610,6 +716,9 @@ OPT_FIELDS.update({
     "game": ["ui", "scene"], "UIMgr": ["allUI"], "UICreatePlayer": ["uiFacade", "playerData", "uiProperty"], "PortraitModelData": ["sex"],
     "UICreatePlayerFacade": ["manDressItems", "womanDressItems"], "UICreatePlayerFacade/FacadeItemData": ["_index", "offsetY", "values"],
 })
+OPT_FIELDS["game"].append("timer")
+OPT_FIELDS.update({"TimerMgr": ["isDestroy", "allTime", "allUntime", "allFrame"], "TimerCoroutine": ["call", "<isStop>k__BackingField", "<loop>k__BackingField"],
+                   "ModelRenderTexture": ["renderTexture"]})
 OPT_FIELDS.update({"ConfRoleLogLocal": ["allConfList"], "ConfRoleLogLocalItem": ["kr", "ch"]})
 # battleSkillAttack.type -> (한국어, MartialType)
 SKILL_KIND = {1: ("무예", 1), 2: ("영기", 1), 3: ("절기", 2), 4: ("신통", 5)}
@@ -661,6 +770,7 @@ class Engine:
         self.flags = dict.fromkeys(FLAGS, False)
         self.hook_pos, self.slots = OFF_HOOKS, {}      # slots: 이름 -> (위치, 원본 바이트, 코드)
         self.grades, self.grade_names = {}, {}
+        self.values = Values()      # 설명의 수치 (load_names에서 채움)
 
     # ---------------- 연결
     @property
@@ -1819,7 +1929,9 @@ class Engine:
             kind = self._boot_run([(X("il2cpp_class_get_type"), self.klass["RawImage"])])[0]
             kind = self._boot_run([(X("il2cpp_type_get_object"), kind)])[0]
             with self._objs(("obj", "GameObject"), ("str", "TrainerFace"), ("obj", "Texture2D")) as (go, name, tex):
-                junk = []      # 다 쓴 뒤 게임에서 지울 것
+                # 다 쓴 뒤 게임에서 지울 것. 그림(rt)과 카메라는 넣으면 안 된다: 주인(go)이 사라지면 게임의 타이머가 스스로 정리하는데,
+                # 먼저 지워 버리면 그 타이머가 오류를 내고 게임의 모든 타이머가 멈춘다
+                junk = []
                 try:
                     self._invoke("goNew", go, [("o", name)])
                     junk.append(go)
@@ -1829,13 +1941,11 @@ class Engine:
                     rt = get("rawTexture", img)
                     if not rt:
                         raise TrainerError("그림을 그리지 못했습니다.")
-                    junk.append(rt)
                     arr = get("cameras")
                     n = m.i32(arr + 0x18)
                     cam = next((c for c in struct.unpack("<%dQ" % n, m.read(arr + 0x20, 8 * n)) if self._invoke("camTarget", c) == rt), 0)
                     if not cam:
                         raise TrainerError("그림을 그리지 못했습니다.")
-                    junk.append(get("compObject", cam))      # 이 그림만을 위해 만들어진 카메라라 남기면 쌓인다
                     W, H = num("rtWidth", rt), num("rtHeight", rt)
                     self._invoke("texNew", tex, [("i", W), ("i", H), ("i", 4), ("b", False)])      # 4 = RGBA32
                     junk.append(tex)
@@ -1851,6 +1961,58 @@ class Engine:
                     for x in reversed(junk):
                         self._invoke("Destroy", 0, [("o", x)])
                     self._free(hs)
+
+    def _timer_marks(self, tm):
+        """매 프레임 도는 반복 타이머가 마지막으로 돈 프레임: {타이머: 프레임}"""
+        stop, loop = (self.o("TimerCoroutine", "<%s>k__BackingField" % k) for k in ("isStop", "loop"))
+        return {t: self.mem.i32(t + 0x24) for t in self._list(self._p(tm, "TimerMgr", "allFrame"))
+                if t and self.mem.u8(t + loop) and not self.mem.u8(t + stop)}
+
+    def _timers_dead(self, tm):
+        """반복 타이머가 있는데 몇 프레임이 지나도 하나도 돌지 않으면 멈춘 것"""
+        a = self._timer_marks(tm)
+        for _ in range(5):
+            self._invoke("getTimeScale", 0)      # 한 번 부를 때마다 게임이 적어도 한 프레임 나아간다
+        b = self._timer_marks(tm)
+        both = [t for t in a if t in b]
+        return bool(both) and all(a[t] == b[t] for t in both)
+
+    def heal_timers(self):
+        """타이머 하나가 오류를 내면 게임의 모든 타이머가 멈춰 화면 조작이 막힌다. 멈췄으면 고장 난 것을 빼고 다시 돌린다.
+        반환: True=되살림, False=정상이라 할 일 없음"""
+        with self.lock:
+            m, tm = self.mem, self._p(self._game(), "game", "timer")
+            if not tm or m.u8(tm + self.o("TimerMgr", "isDestroy")) or not self._timers_dead(tm):
+                return False
+            for _ in range(5):
+                for f in ("allTime", "allUntime", "allFrame"):
+                    for t in self._list(self._p(tm, "TimerMgr", f)):
+                        if t and self._broken_timer(t):
+                            m.write(t + self.o("TimerCoroutine", "<isStop>k__BackingField"), b"\1")
+                it, h = self._invoke("TimerLoop", tm, pin=True)
+                try:
+                    self._invoke("StartCoroutine", tm, [("o", it)])
+                finally:
+                    self._free([h])
+                if not self._timers_dead(tm):
+                    return True
+            raise TrainerError("게임의 타이머가 멈춰 있습니다. 저장할 수 있으면 저장한 뒤 게임을 다시 켜 주세요.")
+
+    def _broken_timer(self, t):
+        """그림이 이미 지워진 그림 정리 타이머인지"""
+        m = self.mem
+        try:
+            call = self._p(t, "TimerCoroutine", "call")
+            who = m.u64(call + 0x20) if call else 0      # 대리자의 대상 객체
+            if not who or not m.cstr(m.u64(m.u64(who) + 0x10)).startswith("<>c__DisplayClass"):
+                return False
+            r = m.u64(who + 0x10)
+            if not r or m.u64(r) != self.klass["ModelRenderTexture"]:
+                return False
+            rt = self._p(r, "ModelRenderTexture", "renderTexture")
+            return not rt or not m.u64(rt + 0x10)        # 0x10: 유니티 객체가 살아 있는지
+        except TrainerError:
+            return False
 
     def npcs(self, me_only=False):
         """월드의 모든 NPC (모드 NPC 포함): [(고유 ID, 이름, 성별, 나이, 경지, x, y, 나에 대한 친밀도)]. me_only: 주인공만"""
@@ -2390,9 +2552,146 @@ class Engine:
                 m.w_u64(slot, mem + pos[s] if s else 0)
             return len(todo)
 
+    def _item_realms(self, cd):
+        """{아이템 ID: 경지}. 이 게임 버전에 없는 표는 건너뛴다"""
+        out, oi = {}, self.o("ConfBaseItem", "id")
+        for field, (cls, f) in REALMS.items():
+            try:
+                at = self.o(cls + "Item", f)
+                for x in self._list(self._p(self._p(cd, "ConfMgr/Data", field), cls + "Base", "_allConfList")):
+                    if x:
+                        out[self.mem.i32(x + oi)] = self.mem.i32(x + at)
+            except TrainerError as e:
+                self.log("경지 자료 일부(%s)를 읽지 못했습니다: %s" % (field, e))
+        return out
+
+    def _value_rows(self, cd, field):
+        """값 표 하나를 {ID: {필드: 값}}으로 읽는다. 이 게임 버전에 없는 표면 빈 사전"""
+        cls, nums, strs = VALUE_TABLES[field]
+        try:
+            m, oi = self.mem, self.o("ConfBaseItem", "id")
+            of = [(f, self.o(cls + "Item", f), f in strs) for f in nums + strs]
+            size, seen, out = max([oi] + [x[1] for x in of]) + 8, {}, {}
+            for x in self._list(self._p(self._p(cd, "ConfMgr/Data", field), cls + "Base", "_allConfList")):
+                if not x:
+                    continue
+                r, row = m.read(x, size), {}
+                for f, at, is_str in of:
+                    v = struct.unpack_from("<Q" if is_str else "<i", r, at)[0]
+                    if is_str:
+                        if v not in seen:      # 같은 글자는 주소도 같아 한 번만 읽는다
+                            seen[v] = m.string(v)
+                        v = seen[v]
+                    row[f] = v
+                out[struct.unpack_from("<i", r, oi)[0]] = row
+            return out
+        except TrainerError as e:
+            self.log("수치 자료 일부(%s)를 읽지 못했습니다: %s" % (field, e))
+            return {}
+
+    def _effects(self, tables, text, items, lucks):
+        """{아이템 ID: "공격력 +4, 방어력 +3"}. 뜻을 확인한 효과만 적고 나머지는 건너뛴다"""
+        val, role, battle = self.values, tables["roleEffect"], tables["battleEffect"]
+        info = {r[0]: r[4] for r in items}
+
+        def label(k):
+            n = EFFECTS.get(k) or text.get("modEffectType1Name_" + k)
+            return re.sub(r"\s*\([^()]*\)$", "", n) if n else None
+
+        def amount(k, v, pct=False):
+            """부호를 붙인 값. 수명은 달 단위라 함께 풀어 적는다"""
+            v = str(v)
+            s = ("" if v.startswith("-") else "+") + v + ("%" if pct else "")
+            if k == "life" and not pct:
+                n = float(v)
+                return s + "개월" + ("(%g년)" % round(n / 12, 1) if abs(n) >= 12 else "")
+            return s
+
+        def one(e, g, c):
+            """효과 글 하나: talent_1_30(+30), atk_0_-10(-10%), atk_4(+4)"""
+            p = [val.text(x, g, c) if "&" in x else x for x in e.split("_")] if "&" not in e else None
+            if p is None:
+                m = re.fullmatch(r"([A-Za-z]+)_([01])_&(.+)&", e)
+                v = val.calc(m[3], g, c) if m else None
+                if v is None:
+                    return None
+                p = [m[1], m[2], v]
+            num = [bool(re.fullmatch(r"-?\d+(\.\d+)?", x)) for x in p]
+            if p[0] == "fixValue" and len(p) == 3 and num[2] and float(p[2]) and label(p[1]):
+                return "%s %s" % (label(p[1]), amount("", p[2], p[1] == "gradeGrowSucceed"))
+            if p[0] == "randomValue" and len(p) == 4 and num[2] and num[3] and label(p[1]):
+                return "%s +%s~%s" % (label(p[1]), p[2], p[3])
+            if p[0] == "astrictAttrAdd" and len(p) >= 4 and num[3] and label(p[1]):
+                return "%s %s" % (label(p[1]), amount(p[1], p[3], p[2] == "0"))
+            if p[0] in ("addFeature", "clearFeature") and len(p) == 3 and num[2]:
+                n = lucks.get(int(p[2]))
+                return "운명 %s: %s" % ("획득" if p[0] == "addFeature" else "제거", n) if n else None
+            n = label(p[0])
+            if n and len(p) == 3 and p[1] in "01" and num[2]:
+                return "%s %s" % (n, amount(p[0], p[2], p[1] == "0"))
+            if n and len(p) == 2 and num[1]:
+                return "%s %s" % (n, amount(p[0], p[1]))
+            return None
+
+        def roles(s, g, c):
+            for x in s.split("|"):
+                e = role.get(int(x), {}).get("value", "") if re.fullmatch(r"-?\d+", x) else x
+                for y in e.split("|"):
+                    yield one(y, g, c)
+
+        def fights(s, g, c):
+            """전투에서 쓰는 단약"""
+            for k, n in THROWN.get(s, ()):
+                v = val.calc("%s_%s" % (s, k), g, c)
+                if v not in (None, "0"):
+                    yield "%s %s" % (n, v)
+            for x in s.split("|"):
+                b = battle.get(int(x)) if x.isdigit() else None
+                if not b or b["typeID"] != 3001 or not all(a in BATTLE for a in b["value1"].split("|")):
+                    continue
+                pct, v = b["value2"] == "1", b["value3"]
+                v = val.calc(v[1:], g, c) if v.startswith("&") else val._show(float(v) / (100 if pct else 1), "f2")
+                t = val.calc(b["duration"][1:], g, c) if b["duration"].startswith("&") else val._show(float(b["duration"]) / 1000, "f2")
+                if v is None:
+                    continue
+                for a in b["value1"].split("|"):
+                    yield "%s %s" % (label(BATTLE[a]), amount("", v, pct))
+                if t and float(t) >= 1:
+                    yield "%s초 지속" % t
+
+        out = {}
+
+        def put(i, parts):
+            parts = [x for x in dict.fromkeys(parts) if x]
+            if parts:
+                out[i] = ", ".join(out.get(i, "").split(", ") * (i in out) + parts)
+        for field, key in (("itemPill", "effectValue"), ("itemHorse", "effectValue"), ("ringBase", "effectValue"), ("itemHobby", "effectValue"),
+                           ("itemRarityMaterials", "effect")):
+            for i, r in tables[field].items():
+                if i not in info:
+                    continue
+                g, c, s = info[i][3], info[i][0], r[key]
+                try:
+                    if field == "itemPill" and r["effectType"] == 101:
+                        put(i, list(fights(s, g, c)) + list(roles(s, g, c)))      # 회복 단약은 전투용이어도 일반 효과 표에 있다
+                        if i in out and r["spCost"] > 0:
+                            put(i, ["집중력 소모 %d" % r["spCost"]])
+                        if i in out and r["applyCD"] >= 1000:
+                            put(i, ["재사용 %s초" % val._show(r["applyCD"] / 1000, "f1")])
+                    else:
+                        if field == "ringBase" and r["capacity"] > 0:
+                            put(i, ["용량 %d" % r["capacity"]])
+                        put(i, roles(s, g, c))
+                except (ValueError, TypeError, AttributeError):      # 모드가 다른 형식으로 적은 효과
+                    continue
+        for i, r in tables["artifactShape"].items():
+            put(i, ["%s %d" % (label(k), v) for k, v in r.items() if v > 0 and label(k)])
+        return out
+
     def load_names(self, progress=lambda s: None):
         """게임에 로드된 목록(모드 포함)을 한국어로 읽는다.
-        반환: {표: [(id, 이름, 설명, 이름 키, 숫자 필드들)]}. 숫자 필드는 TABLES에 적은 순서"""
+        반환: {표: [(id, 이름, 설명, 이름 키, 숫자 필드들)]}. 숫자 필드는 TABLES에 적은 순서이고, 아이템은 맨 뒤에 경지와 효과 글이 붙는다.
+        설명의 자리표시는 그대로 두며 self.values.text()로 바꾼다 (경지와 품질에 따라 값이 다르다)"""
         m = self.mem
         if not m:
             raise TrainerError("게임이 연결되지 않았습니다.")
@@ -2421,27 +2720,57 @@ class Engine:
             raw_t[t] = list(rows.values())
         want = {k for rs in raw_t.values() for r in rs for k in r[1:3] if k}
         progress("한국어 이름을 읽는 중...")
-        text = {}
+        text, addr = {}, {}
         okr, och, oen = (self.o("ConfLocalTextItem", f) for f in ("kr", "ch", "en"))
         sz = max(okr, och, oen) + 8
+
+        def read(key):
+            try:
+                r = m.read(addr[key], sz)
+                for o in (okr, och, oen):
+                    s = m.string(struct.unpack_from("<Q", r, o)[0])
+                    if s and s != "0":
+                        text[key] = s
+                        break
+            except TrainerError:
+                pass
         for k, v in self._dict(self._p(self._p(cd, "ConfMgr/Data", "localText"), "ConfLocalText", "allText")):
             try:
                 key = m.string(k)
-                if key in want:
-                    r = m.read(v, sz)
-                    for o in (okr, och, oen):
-                        s = m.string(struct.unpack_from("<Q", r, o)[0])
-                        if s and s != "0":
-                            text[key] = s
-                            break
             except TrainerError:
                 continue
-        t = lambda k: text.get(k, "" if k == "0" else k)
+            addr[key] = v
+            if key in want or key.startswith(("s_", "modEffectType1Name_")):
+                read(key)
+        # 글 속의 다른 글 {#areaName7}을 그 글로 바꾼다
+        ref = re.compile(r"\{#(\w+)\}")
+        for key, s in list(text.items()):
+            for _ in range(3):
+                if "{#" not in s:
+                    break
+                for x in ref.findall(s):
+                    if x not in text and x in addr:
+                        read(x)
+                s = ref.sub(lambda g: text.get(g[1], "?"), s)
+            text[key] = s
+        # 글자표에 없는 키(role_feature_postnatal_name146 …)는 이름이 아니므로 보여 주지 않는다. 모드가 직접 적은 이름은 그대로 쓴다
+        t = lambda k: text.get(k, "" if k == "0" or re.fullmatch(r"[A-Za-z]+_\w*\d", k) else k)
         out = {n: [(i, t(a) or "(이름 없음)", t(b), a, x) for i, a, b, x in rs] for n, rs in raw_t.items()}
         self.grades = {i: (x[0], "%s %s" % (a, b)) for i, a, b, _, x in out["grade"]}
         self.grade_names = {}
         for i, a, _, _, x in out["grade"]:
             self.grade_names.setdefault(x[0], a)
+        realm = self._item_realms(cd)
+        out["items"] = [r[:4] + (r[4] + (realm.get(r[0], 0),),) for r in out["items"]]
+        progress("수치를 읽는 중...")
+        tables = {f: self._value_rows(cd, f) for f in VALUE_TABLES}
+        v = Values()
+        v.keys = {r["key"]: (r["colorBind"], [r["value%d" % i] for i in range(1, 11)], r["valueScale"]) for r in tables["battleSkillValue"].values()}
+        v.scale = {(r["group"], r["grade"], r["color"]): r["scale"] for r in tables["battleValueScale"].values()}
+        v.terms = {k: re.sub(r"</?[A-Za-z#][^<>]{0,60}>", "", x) for k, x in text.items() if k.startswith("s_")}
+        self.values = v
+        eff = self._effects(tables, text, out["items"], {r[0]: r[1] for r in out["lucks"] if r[1] != "(이름 없음)"})
+        out["items"] = [r[:2] + (v.text(r[2], r[4][3], r[4][0]), r[3], r[4] + (eff.get(r[0], ""),)) for r in out["items"]]
         # 금색(天) 운명은 등급 숫자가 적색과 같은 6이고 그룹 50으로만 구분된다. 트레이너에서는 7등급으로 둔다
         out["lucks"] = [r[:4] + ((r[4][0], 7 if r[4][0] == 1 and r[4][2] == 50 else r[4][1]),) for r in out["lucks"]]
         lk = {r[0]: r for r in out["lucks"]}
