@@ -65,6 +65,12 @@ def item_group(r):
 LUCK_GROUPS = ["선천운명", "후천운명", "역천개명", "기타"]
 
 
+def item_rank(name):
+    """아이템 이름을 (품계, 나머지 이름)으로 나눈다: 상품 석침계 -> (상품, 석침계)"""
+    a, _, b = name.partition(" ")
+    return (a, b) if b and a in RANKS else ("", name)
+
+
 def grade_name(g):
     """등급 번호 -> 이름. 해로운 운명은 등급이 음수다"""
     return GRADE_NAME[g] if 1 <= g <= 7 else "해로움" if g < 0 else "없음"
@@ -99,7 +105,7 @@ COLUMNS = [
         ("god", "무적", "전투 중 주인공이 피해를 받지 않습니다."),
         ("onehit", "일격 필살", "주인공의 공격에 맞은 적이 바로 쓰러집니다."),
         ("mp", "영력 무한", "전투 중 영력이 줄지 않습니다."),
-        ("sp", "염력 무한", "전투 중 염력이 줄지 않습니다."),
+        ("sp", "집중력 무한", "전투 중 집중력이 줄지 않습니다."),
         ("dp", "도력 무한", "전투 중 도력이 줄지 않습니다."),
         ("cd", "재사용 대기시간 없음", "무예·신법·전투 아이템을 바로 다시 쓸 수 있습니다."),
         ("durable", "법보 내구도 유지", "주인공의 법보 내구도가 줄지 않습니다."),
@@ -113,10 +119,11 @@ COLUMNS = [
         ("relicpick", "신기 선택 조건 무시", "새 게임을 시작할 때 호천안과 연요호를 조건 없이 고를 수 있습니다."),
     ])],
     [("월드", [
-        ("vital", "체력·영력·염력 회복", "월드에서 항상 최대로 유지합니다."),
+        ("vital", "체력·영력·집중력 회복", "월드에서 항상 최대로 유지합니다."),
         ("energy", "정력·건강·기분 유지", "항상 최대로 유지합니다."),
         ("time", "행동 일수 줄지 않음", "이동·행동을 해도 이번 달 남은 날이 줄지 않습니다."),
         ("item", "아이템을 써도 줄지 않음", "가방에서 사용하는 소모품에 적용됩니다."),
+        ("bag", "가방 크기", "가방의 최대 칸 수를 정합니다. 원래 크기보다 작은 숫자를 넣으면 원래 크기 그대로입니다. 끄기 전에 소지품을 원래 칸 수 아래로 줄여 두세요. (1~1000)"),
         ("steal", "훔치기 항상 성공", "성공률 100%, 들킬 확률 0%가 됩니다."),
         ("relation", "관계 요청 항상 수락", "관계 맺기·초대·대련·논도·부탁·교육에 적용됩니다."),
         ("enter", "외부인 종문 입장", "소속이 아닌 종문에도 들어갈 수 있습니다."),
@@ -148,11 +155,11 @@ COLUMNS = [
 ]
 OPTIONS = [g for c in COLUMNS for g in c]
 TUNE = ("mapspeed", "farview")      # 후킹이 아니라 지도 값을 주기적으로 맞추는 기능
-RATES = {"train10": "train_rate", "heart": "heart_rate", "view": "view_range"}      # 배수를 직접 넣는 기능 -> 저장 이름
+RATES = {"train10": "train_rate", "heart": "heart_rate", "view": "view_range", "bag": "bag_size"}      # 배수를 직접 넣는 기능 -> 저장 이름
 START_LUCKS = [[2804, "식혼검"], [2805, "음양안"], [2806, "연화검의"], [2803, "용조영식"], [1523, "천삼재"], [1524, "지삼재"], [1720, "귀곡외문"],
                [2426, "귀곡내문"], [2002, "무성환생"]]      # 처음 골라 둔 선천 운명
 LEVELS = ["1 보통", "2 어려움", "3 지옥", "4 수라", "5 잔혹 수라"]
-RELICS = ["1 쌍어패", "2 호천안", "3 귀축마호"]
+RELICS = ["1 쌍어패", "2 호천안", "3 연요호"]
 PRELOAD = ("korean", "redluck", "orangeluck", "luck9", "lockany", "relicpick")      # 세이브를 불러오기 전에도 적용하는 기능
 LABEL = {k: n for _, g in OPTIONS for k, n, _ in g}
 LOOPS = {"vital": (("hp", "hpMax"), ("mp", "mpMax"), ("sp", "spMax")),
@@ -163,8 +170,11 @@ LOOK_SHOW = [("얼굴형", ("head",)), ("머리(앞/뒤)", ("hairFront", "hair")
 QUALITY = ["1 회색", "2 녹색", "3 청색", "4 자색", "5 주황", "6 적색"]
 GRADE_NAME = [""] + [x[2:] for x in QUALITY] + ["금색"]      # 등급 번호 -> 이름
 LUCK_GRADES = ["전체"] + GRADE_NAME[:0:-1] + ["해로움", "없음"]      # 운명 탭의 등급 고르기: 높은 등급부터
+ITEM_GRADES = ["전체"] + GRADE_NAME[6:0:-1] + ["없음"]      # 아이템 탭의 등급 고르기
+RANKS = ["", "범품", "하품", "중품", "양품", "상품", "극품", "선품"] + ["%d품" % i for i in range(6, 0, -1)]      # 이름 앞에 붙는 품계, 낮은 것부터 ("" = 없음)
 GOLD = (2804, 2805, 2806)      # 금색 선천운명: 식혼검, 음양안, 연화검의
 KINDS = ["전체", "무예", "영기", "절기", "신통", "신법", "심법"]
+SLOTS = {1: "경", 2: "공", 3: "식", 4: "결", 5: "록", 6: "비권", 7: "신공", 8: "대법"}      # 심법 장착 칸(심법 표의 type). 같은 칸의 심법은 하나만 장착된다
 EXTRA = {"호요": "potmon", "호천안 기술": "godeye", "기령": "sprite"}
 
 
@@ -280,8 +290,8 @@ class Settings:
     def __init__(self):
         self.d = {"options": {}, "geometry": "", "speed_on": False, "speed": 2.0, "tab": 0, "count": 1, "drop_rate": 100.0, "mod_only": {},
                   "kind": "전체", "grade": "내 경지", "quality": QUALITY[5], "extra": "호요", "npc_view": NPC_VIEWS[0],
-                  "theme": "블랙", "auto_update": True, "map_speed": 6.0, "train_rate": 10, "heart_rate": 10, "view_range": 20, "view_base": None, "far_view": 3.0, "money": "100000", "level": LEVELS[0], "relic": RELICS[1],
-                  "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "school": "전체", "item_group": "전체", "item_sub": "전체", "item_realm": "전체",
+                  "theme": "블랙", "auto_update": True, "map_speed": 6.0, "train_rate": 10, "heart_rate": 10, "view_range": 20, "bag_size": 300, "view_base": None, "far_view": 3.0, "money": "100000", "level": LEVELS[0], "relic": RELICS[1],
+                  "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "npc_learn": True, "school": "전체", "item_group": "전체", "item_sub": "전체", "item_realm": "전체", "item_grade": "전체", "break_set": "",
                   "luck_group": "전체", "luck_grade": "전체", "sort": {}}
         try:
             with open(STATE, encoding="utf-8") as f:
@@ -413,7 +423,7 @@ class Worker(threading.Thread):
         self.want = {}
         self.drop_rate = 100.0
         self.drop_applied = None
-        self.rates, self.rates_applied = (10, 10, 20), None
+        self.rates, self.rates_applied = (10, 10, 20, 300), None
         self.speed = None          # None=끔
         self.speed_dirty = False
         self.applied = {}
@@ -424,8 +434,12 @@ class Worker(threading.Thread):
         self.stop = False
         self.last_err = ""
         self.last_speed = 0.0
-        self.healed = False        # 멈춘 타이머를 확인했는지
+        self.guarded = False       # 보스용 이펙트 오류 막기를 켰는지
+        self.healed = False        # 연결한 뒤 멈춘 타이머를 확인했는지
+        self.marks, self.still, self.watch_at, self.told_at = {}, 0, 0.0, 0.0      # 타이머 지켜보기: 지난 값, 안 변한 횟수, 다음에 볼 때, 알림 창을 띄운 때
         self.my_grade, self.grade_at = 1, 0.0        # 주인공 경지 (설명의 수치를 계산할 때 씀)
+        self.quit_at = 0.0      # 게임이 꺼진 시각
+        self.left = False      # 세이브에서 나갔다가 아직 다시 들어오지 않음
         self.on_fates, self.fates_at = None, 0.0     # 고른 운명의 설명을 모를 때 목록을 받아 갈 함수
         self.map_speed, self.far_view, self.tuned = 6.0, 3.0, False      # tuned: 지도 값을 바꿔 둔 상태
 
@@ -491,7 +505,7 @@ class Worker(threading.Thread):
         if n is None:
             return False
         if n or not self.applied.get("korean"):
-            self.post("log", "한글 패치: 문구 %d개를 %s" % (n, "고쳤습니다" if on else "원래대로 되돌렸습니다"))
+            self.post("log", "한글 패치: 문구 %d개를 %s" % (n, "고쳤습니다" if on else "원래대로 되돌렸습니다") if n else "한글 패치: 이미 적용되어 있습니다" if on else "한글 패치: 되돌릴 문구가 없습니다")
         return True
 
     def _apply(self, keys):
@@ -520,12 +534,51 @@ class Worker(threading.Thread):
             if not on:
                 self.failed.discard(k)
 
+    def _watch_timers(self, now):
+        """게임 타이머가 멈추면 (느려짐·조작 막힘) 되살리고 알린다. 평소에는 2초마다 읽기만 한다"""
+        e = self.eng
+        if self.healed:
+            if now < self.watch_at:
+                return
+            self.watch_at = now + 2
+            try:
+                new = e.timer_marks()
+            except TrainerError:
+                new = {}      # 게임이 목록을 바꾸는 중이면 다음에 다시
+            both = [t for t in new if t in self.marks]
+            self.still = self.still + 1 if both and all(new[t] == self.marks[t] for t in both) else 0
+            self.marks = new
+            if self.still < 2:
+                return
+        self.healed, self.still = True, 0
+        try:
+            r = e.heal_timers()      # 프레임이 나아가는데도 멈춰 있는지 다시 확인한 뒤에만 고친다
+        except TrainerError as x:    # 최소화했거나 불러오는 중이라 게임이 쉬는 것
+            self.note("타이머 확인을 미룸", x)
+            self.watch_at = now + 15
+            return
+        if r is None:
+            self.watch_at = float("inf")      # 다시 연결할 때까지 시도하지 않는다
+            self.post("error", "게임 내부 오류로 타이머가 멈췄습니다. 안전하게 되살릴 수 없는 상태입니다.\n저장하지 말고 게임을 다시 켜 주세요.")
+        elif r:
+            self.post("log", "멈춘 게임 타이머를 되살렸습니다.")
+            if now - self.told_at > 60:
+                self.told_at = now
+                self.post("error", "게임 내부 오류로 타이머가 멈춰 있어서 되살렸습니다.\n\n화면이나 전투가 여전히 이상하면 저장하지 말고 게임을 다시 켜 주세요.")
+
     def tick(self):
         e = self.eng
+        on = getattr(e, "attached", False)
         if not e.check_alive():
+            if on:
+                self.quit_at = time.time()
             self.applied, self.failed, self.drop_applied, self.rates_applied = {}, set(), None, None
             self.ready_since, self.names_done, self.speed_dirty, self.tuned = None, False, False, False
-            self.healed = False
+            self.healed, self.marks, self.still, self.watch_at = False, {}, 0, 0.0
+            self.guarded = False
+            if time.time() - self.quit_at < 5:      # 꺼지는 중인 게임에 다시 붙으려다 연결 오류를 내지 않게
+                self.post("status", ("off", "게임을 기다리는 중 (게임 실행 후 약 20초 뒤 연결)"))
+                return
             try:
                 ok = e.attach()
             except TrainerError:
@@ -546,6 +599,9 @@ class Worker(threading.Thread):
                 self.post("call", (self.on_fates, rows))
                 self.on_fates = None
         if not e.refresh_player():
+            if self.ready_since is not None:
+                self.post("leave", None)      # 세이브에서 나감
+                self.left = True
             self.ready_since = None
             self.post("status", ("wait", "연결됨 · 세이브를 불러오면 기능이 적용됩니다"))
             return
@@ -555,10 +611,14 @@ class Worker(threading.Thread):
         if now - self.ready_since < 2.0:      # 불러온 직후 안정될 때까지 대기
             return
         self.post("status", ("on", "연결됨 · 적용 중"))
-        if not self.healed:
-            self.healed = True
-            if e.heal_timers():
-                self.post("log", "멈춰 있던 게임 타이머를 되살렸습니다.")
+        if not self.guarded:
+            self.guarded = True
+            try:
+                e.set_flag("floorfix", True)
+                self.post("log", "보스용 이펙트 오류 막기 켜짐")
+            except TrainerError as x:
+                self.note("보스용 이펙트 오류 막기 실패", x)
+        self._watch_timers(now)
         if self.drop_applied != self.drop_rate:
             v = self.drop_rate
             e.set_drop_rate(v)
@@ -580,6 +640,9 @@ class Worker(threading.Thread):
             elif self.speed_dirty:
                 e.set_time_scale(1.0)
                 self.speed_dirty = False
+        if self.left and self.names_done:
+            self.post("enter", None)
+        self.left = False
         if not self.names_done:
             self.names_done = True
             if self.applied.get("korean"):      # 나중에 읽힌 모드 문구까지 한 번 더 확인
@@ -620,6 +683,7 @@ class App:
         self.data, self.grade_names, self.mods = {}, {}, None
         self.my_grade = 1
         self.martial, self.npcs, self.places, self.rows = [], [], [], {}
+        self.to, self.to_text = ("", ""), tk.StringVar(value="주인공")      # 아이템·운명·비급을 받을 사람 = 능력치 탭에서 고른 인물 (고유 ID, 이름). 비면 주인공
         self.people, self.person, self.face_job = [], None, None      # person: 능력치 탭에서 고른 인물의 ID (주인공은 빈 글자)
         self.added = {}
         self.geo_job = None
@@ -750,7 +814,7 @@ class App:
             self.nb.select(int(self.st.d["tab"]))
         except (tk.TclError, ValueError, TypeError):
             pass
-        self.nb.bind("<<NotebookTabChanged>>", lambda e: self.st.set("tab", self.nb.index("current")))
+        self.nb.bind("<<NotebookTabChanged>>", self._tab_changed)
 
     def _tab_options(self):
         p = ttk.Frame(self.nb, padding=(14, 12, 6, 12))
@@ -778,11 +842,11 @@ class App:
                         self.drop.trace_add("write", lambda *a: self._drop_changed())
                     elif k in RATES:
                         r = self.rates[k] = tk.StringVar(value=str(self.st.d[RATES[k]]))
-                        if k == "view":
-                            ttk.Combobox(row, textvariable=r, width=4, values=["10", "20", "30"]).pack(side="left", padx=(8, 4))
+                        if k in ("view", "bag"):
+                            ttk.Combobox(row, textvariable=r, width=4, values=["10", "20", "30"] if k == "view" else ["200", "300", "500"]).pack(side="left", padx=(8, 4))
                         else:
                             ttk.Entry(row, textvariable=r, width=5).pack(side="left", padx=(8, 4))
-                        ttk.Label(row, text="칸" if k == "view" else "배").pack(side="left")
+                        ttk.Label(row, text="칸" if k in ("view", "bag") else "배").pack(side="left")
                         r.trace_add("write", lambda *a, k=k: self._rate_changed(k))
                     elif k == "mapspeed":
                         self.map_speed = tk.StringVar(value="%g" % self.st.d["map_speed"])
@@ -833,10 +897,11 @@ class App:
                 ("경매장 즉시 갱신", run(e.refresh_auctions, lambda n: "경매장 %d곳의 물건을 새로 뽑았습니다." % n), "모든 마을 경매장의 물건을 새로 뽑습니다."),
                 ("해로운 운명 제거", run(e.clear_bad_lucks, lambda n: "해로운 운명 %d개를 없앴습니다." % n if n else "없앨 해로운 운명이 없습니다."),
                  "내상·중독·저주 같은 해로운 상태를 없앱니다. 게임 진행에 쓰이는 상태는 건드리지 않습니다."),
-                ("부서진 신기 수리", run(e.repair_relics, lambda n: "신기 %d개를 고쳤습니다." % n if n else "부서진 신기가 없습니다."), "부서진 호천안과 귀축마호를 바로 고칩니다.")):
+                ("연요호·호천안 수리", run(e.repair_relics, lambda n: "%s 수리를 마쳤습니다. 화면이 열려 있으면 닫았다가 다시 열어 주세요." % ", ".join(n) if n else "손상된 연요호나 호천안이 없습니다."),
+                 "손상되어 쓸 수 없는 연요호와 호천안을 바로 고칩니다. 시간이 지나도 수리되지 않는 최고 난이도의 손상도 고칩니다.")):
             self._act(col, name, fn, desc)
         head(col, "바꾸기")
-        self.relic, self.level = (tk.StringVar(value=self.st.d[k] if self.st.d[k] in v else v[0]) for k, v in (("relic", RELICS), ("level", LEVELS)))
+        self.relic, self.level = (tk.StringVar(value=next((x for x in v if x[0] == str(self.st.d[k])[:1]), v[0])) for k, v in (("relic", RELICS), ("level", LEVELS)))
         for key, var, vals, name, fn, desc in (
                 ("relic", self.relic, RELICS, "신기 변경", self._set_relic, "가지고 있는 신기를 고른 것으로 바꿉니다. 저장한 뒤 세이브를 다시 불러와야 적용됩니다."),
                 ("level", self.level, LEVELS, "난이도 변경", self._set_level, "지금 세이브의 난이도를 바꿉니다.")):
@@ -1009,6 +1074,7 @@ class App:
         bar = ttk.Frame(p)
         bar.pack(fill="x", pady=(0, 8))
         self.item_realm = tk.StringVar(value=self.st.d["item_realm"])
+        self.item_grade = tk.StringVar(value=self.st.d["item_grade"] if self.st.d["item_grade"] in ITEM_GRADES else "전체")
         self.item_group, self.item_sub, self.itypes = tk.StringVar(value=self.st.d["item_group"]), tk.StringVar(value=self.st.d["item_sub"]), {}
         self.iq, self.itree = self._table(p, bar, "items", self._fill_items,
                                           (("ID", 80), ("종류", 85), ("등급", 55), ("이름", 150), ("경지", 55), ("효과", 170), ("모드(추가·수정)", 115), ("설명", 200)))
@@ -1021,31 +1087,53 @@ class App:
             self.st.set("item_group", self.item_group.get())
             self.st.set("item_sub", self.item_sub.get())
             self.st.set("item_realm", self.item_realm.get())
+            self.st.set("item_grade", self.item_grade.get())
             self._item_subs()
             self._fill_items()
         ttk.Label(bar, text="종류").pack(side="left")
         self._combo(bar, self.item_group, ["전체"] + list(ITEM_GROUPS), 11, group)
         ttk.Label(bar, text="세부").pack(side="left")
         self.sub_box = self._combo(bar, self.item_sub, ["전체"], 13, save)
+        ttk.Label(bar, text="등급").pack(side="left")
+        self._combo(bar, self.item_grade, ITEM_GRADES, 5, save)
         ttk.Label(bar, text="경지").pack(side="left")
         self.realm_box = self._combo(bar, self.item_realm, ["전체"], 7, save)
-        ttk.Label(bar, text="개수").pack(side="left", padx=(12, 4))
+        act = ttk.Frame(p)
+        act.pack(fill="x", pady=(8, 0))
+        self._to_box(act)
+        self.rank, self.ranks = tk.StringVar(), {}      # ranks: 고른 아이템의 품계 -> 그 품계의 행
+        ttk.Label(act, text="추가할 품계").pack(side="left")
+        self.rank_box = self._combo(act, self.rank, [], 13, self._rank_info)
+        ttk.Label(act, text="개수").pack(side="left", padx=(12, 4))
         self.count = tk.StringVar(value=str(self.st.d["count"]))
-        ttk.Entry(bar, textvariable=self.count, width=7).pack(side="left")
-        ttk.Button(bar, text="선택한 아이템 추가", command=self._add_item).pack(side="left", padx=8)
+        ttk.Entry(act, textvariable=self.count, width=7).pack(side="left")
+        ttk.Button(act, text="아이템 추가", command=self._add_item).pack(side="left", padx=8)
+        self.rank_info = ttk.Label(act, style="Sub.TLabel")
+        self.rank_info.pack(side="left", padx=4)
+        self.itree.bind("<<TreeviewSelect>>", lambda e: self._item_ranks())
+        act = ttk.Frame(p)
+        act.pack(fill="x", pady=(8, 0))
+        self.brk, self.breaks = tk.StringVar(value=self.st.d["break_set"]), {}      # breaks: 돌파 이름 -> [(아이템 행, 개수)]
+        ttk.Label(act, text="돌파 재료 세트").pack(side="left")
+        self.break_box = self._combo(act, self.brk, [], 24, lambda: (self.st.set("break_set", self.brk.get()), self._break_info()))
+        ttk.Button(act, text="세트 지급", command=self._add_break).pack(side="left", padx=8)
+        self.break_info = ttk.Label(act, style="Sub.TLabel", justify="left")
+        self.break_info.pack(side="left", padx=4, fill="x", expand=True)
+        self.break_info.bind("<Configure>", lambda e: self.break_info.configure(wraplength=max(e.width - 8, 200)))
         RowTip(self, self.itree, lambda r: self._about(r, r[4][0] if r[4] else 0, " · ".join(x for x in (self._item_kind(r), self._realm(r)) if x), self._effect(r)))
-        self.itree.bind("<Double-1>", lambda e: self._add_item())
+        # 두 번 누르면 그 줄의 품계로. 여러 줄을 고르는 중이면 실수로 지급하지 않는다
+        self.itree.bind("<Double-1>", lambda e: len(self.itree.selection()) == 1 and (self._item_ranks(), self._add_item()))
 
     def _tab_lucks(self):
         p = ttk.Frame(self.nb, padding=12)
         self.nb.add(p, text="운명")
         bar = ttk.Frame(p)
         bar.pack(fill="x", pady=(0, 8))
-        self.mine, self.fate_ids = None, set()
+        self.mine, self.fate_ids, self.fate_line, self.held = None, set(), {}, set()      # held: 받는 사람이 지금 가진 운명
         self.luck_group = tk.StringVar(value=self.st.d["luck_group"] if self.st.d["luck_group"] in LUCK_GROUPS else "전체")
         self.luck_grade = tk.StringVar(value=self.st.d["luck_grade"] if self.st.d["luck_grade"] in LUCK_GRADES else "전체")
         self.lq, self.ltree = self._table(p, bar, "lucks", self._fill_lucks,
-                                          (("ID", 90), ("구분", 75), ("등급", 60), ("이름", 170), ("모드(추가·수정)", 140), ("설명", 280)))
+                                          (("ID", 90), ("구분", 75), ("등급", 60), ("이름", 170), ("보유", 75), ("모드(추가·수정)", 140), ("설명", 230)))
 
         def save():
             self.st.set("luck_group", self.luck_group.get())
@@ -1062,10 +1150,16 @@ class App:
         ttk.Button(bar, text="삭제", command=lambda: self._luck(False)).pack(side="left", padx=6)
         sub = ttk.Frame(p)
         sub.pack(fill="x", pady=(8, 0))
+        self._to_box(sub)
         ttk.Button(sub, text="보유한 역천개명과 교체", command=self._swap_fate).pack(side="left", padx=(0, 6))
-        ttk.Label(sub, text="구분을 역천개명으로 바꾸고, 새 역천개명을 고른 뒤 교체를 누르세요.", style="Sub.TLabel").pack(side="left")
+        ttk.Label(sub, text="교체할 새 역천개명을 하나 골라 누르세요. 추가·삭제는 Ctrl이나 Shift로 여러 개를 고를 수 있습니다.", style="Sub.TLabel").pack(side="left")
+
+    def _kinds(self):
+        """무예 탭의 종류 목록. 심법은 장착 칸별로도 고를 수 있다"""
+        return KINDS + ["심법(%s)" % n for n in self.slots.values()]
 
     def _tab_martial(self):
+        self.slots = dict(SLOTS)
         p = ttk.Frame(self.nb, padding=12)
         self.nb.add(p, text="무예·심법")
         bar = ttk.Frame(p)
@@ -1080,18 +1174,26 @@ class App:
                 self.st.set(k, getattr(self, k).get())
             self._fill_martial()
         self.mq, self.mtree = self._table(p, bar, "martial", self._fill_martial,
-                                          (("ID", 90), ("종류", 60), ("계열", 55), ("이름", 170), ("경지", 120), ("모드(추가·수정)", 140), ("설명", 280)))
+                                          (("ID", 90), ("종류", 85), ("계열", 55), ("이름", 170), ("경지", 120), ("모드(추가·수정)", 140), ("설명", 280)))
         ttk.Label(bar, text="종류").pack(side="left")
-        self._combo(bar, self.kind, KINDS, 6, save)
+        self.kind_box = self._combo(bar, self.kind, self._kinds(), 9, save)
         ttk.Label(bar, text="계열").pack(side="left")
         self._combo(bar, self.school, ["전체"] + list(SCHOOLS.values()) + ["기타"], 5, save)
         ttk.Label(bar, text="넣을 경지").pack(side="left")
         self.grade_box = self._combo(bar, self.grade, ["내 경지"], 9, save)
         ttk.Label(bar, text="품질").pack(side="left")
         self._combo(bar, self.quality, QUALITY, 7, save)
-        ttk.Button(bar, text="비급 추가", command=self._add_martial).pack(side="left", padx=6)
+        act = ttk.Frame(p)
+        act.pack(fill="x", pady=(8, 0))
+        self._to_box(act)
+        ttk.Button(act, text="비급 추가", command=self._add_martial).pack(side="left", padx=(0, 12))
+        self.learn = tk.BooleanVar(value=bool(self.st.d["npc_learn"]))
+        cb = ttk.Checkbutton(act, text="NPC는 바로 배우고 장착", variable=self.learn, command=lambda: self.st.set("npc_learn", self.learn.get()))
+        cb.pack(side="left")
+        Tip(self, cb, "받는 사람이 NPC일 때만 쓰입니다. 비급을 바로 익혀 같은 칸에 있던 것과 바꿔 장착합니다. 같은 칸의 것을 여러 개 주면 마지막 것만 장착됩니다. 숙련도는 최대가 되고, 모자란 자질과 수도 점수는 게임이 채워 줍니다. 끄면 비급을 NPC의 가방에만 넣습니다. '내 경지'로 두면 그 NPC의 경지에 맞춥니다.")
+        ttk.Label(act, text="Ctrl이나 Shift를 누른 채 누르면 여러 개를 고릅니다.", style="Sub.TLabel").pack(side="left", padx=12)
         RowTip(self, self.mtree, lambda r: self._about(self._told(r), 0, " · ".join(x for x in (r[5], school(r), self._realms(r), self._basis(r) if "&" in r[2] else "") if x), self._terms(r)))
-        self.mtree.bind("<Double-1>", lambda e: self._add_martial())
+        self.mtree.bind("<Double-1>", lambda e: len(self.mtree.selection()) == 1 and self._add_martial())
 
     def _tab_npc(self):
         p = ttk.Frame(self.nb, padding=12)
@@ -1536,6 +1638,71 @@ class App:
         vx, vy, vw, vh = (ctypes.windll.user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
         return x + 80 < vx + vw and x + w > vx + 80 and vy <= y < vy + vh - 60
 
+    def _to_box(self, p):
+        """받는 사람의 이름. 능력치 탭에서 고른 인물을 따라간다"""
+        ttk.Label(p, text="받는 사람").pack(side="left")
+        b = ttk.Label(p, textvariable=self.to_text, style="Head.TLabel")
+        b.pack(side="left", padx=(8, 16))
+        Tip(self, b, "능력치 탭에서 고른 인물에게 지급합니다. 다른 사람에게 주려면 능력치 탭에서 그 인물을 고르세요.")
+
+    def _set_to(self, uid, name):
+        self.to = (uid, name if uid else "")
+        self.to_text.set(name if uid else "%s (주인공)" % name if name else "주인공")
+        self._held_changed()
+
+    def _held_changed(self):
+        """보유한 운명이 바뀌었을 때: '보유 중' 목록이면 목록째, 아니면 표시만 고친다"""
+        if self.mine is not None:
+            self._my_lucks()
+        else:
+            self._load_held()
+
+    def _picked(self, tree):
+        """목록에서 고른 줄 모두 (Ctrl·Shift로 여러 줄)"""
+        rows = self.rows.get(str(tree), {})
+        v = [rows[i] for i in tree.selection() if i in rows]
+        if not v:
+            self.say("목록에서 먼저 선택해 주세요.")
+        return v
+
+    def _many(self, title, rows, call, done):
+        """고른 것마다 call을 실행한다. 일부가 거부돼도 나머지는 계속하고, 안 된 것은 이유와 함께 알린다"""
+        if not rows or len(rows) > 30 and not messagebox.askyesno(title, "고른 %d개를 모두 추가할까요?" % len(rows), parent=self.root):
+            return
+
+        def run():
+            ok, bad = [], []
+            for i, r in enumerate(rows):
+                try:
+                    call(r)
+                    ok.append(r)
+                except TrainerError as x:
+                    if len(rows) == 1:
+                        raise
+                    bad.append((r[1], str(x)))
+                    if "응답하지" in str(x) or "연결되지" in str(x):
+                        bad += [(y[1], "앞의 문제로 건너뛰었습니다.") for y in rows[i + 1:]]
+                        break
+            return ok, bad
+
+        def end(v):
+            ok, bad = v
+            if ok:
+                done(ok)
+            if bad:
+                if not ok:
+                    self.say("고른 %d개를 모두 처리하지 못했습니다." % len(bad))
+                more = "\n외 %d개" % (len(bad) - 10) if len(bad) > 10 else ""
+                messagebox.showwarning(title, "%d개는 처리했고 %d개는 하지 못했습니다.\n\n%s%s" % (len(ok), len(bad), "\n".join("· %s: %s" % x for x in bad[:10]), more), parent=self.root)
+        self.worker.do(run, end)
+
+    @staticmethod
+    def _names_of(rows):
+        return ", ".join(r[1] for r in rows[:4]) + (" 외 %d개" % (len(rows) - 4) if len(rows) > 4 else "")
+
+    def _who(self, to):
+        return "%s에게 " % to[1] if to[0] else ""
+
     def _picker_moved(self, w):
         """창 크기와 위치는 움직임이 멈추면 저장"""
         if self.picker_job:
@@ -1671,6 +1838,7 @@ class App:
         for v in self.attr.values():
             v.set("")
         self._person_head()
+        self._set_to(uid, next((x[1] for x in self.people if x[0] == uid), ""))
         self._load_attrs()
         if self.face_job:
             self.root.after_cancel(self.face_job)
@@ -1860,9 +2028,11 @@ class App:
             self.item_sub.set("전체")
 
     def _fill_items(self):
-        g, k, m = self.item_group.get(), self.item_sub.get(), self.item_realm.get()
-        self._fill(self.itree, [r for r in self.items if g in ("전체", item_group(r)) and k in ("전체", self._item_kind(r)) and m in ("전체", self._realm(r) or "없음")], self.iq,
-                   lambda r: (r[0], self._item_kind(r), grade_name(r[4][0] if r[4] else 0), r[1], self._realm(r), self._effect(r), r[3], r[2]), lambda r: r[3],
+        g, k, m, c = self.item_group.get(), self.item_sub.get(), self.item_realm.get(), self.item_grade.get()
+        color = lambda r: grade_name(r[4][0] if r[4] else 0)
+        self._fill(self.itree, [r for r in self.items if g in ("전체", item_group(r)) and k in ("전체", self._item_kind(r)) and m in ("전체", self._realm(r) or "없음")
+                                and c in ("전체", color(r))], self.iq,
+                   lambda r: (r[0], self._item_kind(r), color(r), r[1], self._realm(r), self._effect(r), r[3], r[2]), lambda r: r[3],
                    lambda r: r[4][0] if r[4] else 0, "3")
 
     def _fill_lucks(self):
@@ -1872,12 +2042,12 @@ class App:
         g, k, level = self.luck_group.get(), self.luck_grade.get(), lambda r: self._luck_level(r[0])
         # 게임에 이름이 없는 운명은 보유 중일 때만 보여 준다
         rows = [r for r in rows if g in ("전체", self._luck_kind(r)) and k in ("전체", grade_name(level(r))) and (r[1] != NONAME or self.mine is not None)]
-        self._fill(self.ltree, rows, self.lq, lambda r: (r[0], self._luck_kind(r), grade_name(level(r)), r[1], r[3], self._told(r)[2]), lambda r: r[3], level, "3")
+        self._fill(self.ltree, rows, self.lq, lambda r: (r[0], self._luck_kind(r), grade_name(level(r)), r[1], self._held_mark(r[0]), r[3], self._told(r)[2]), lambda r: r[3], level, "3")
 
     def _fill_martial(self):
         k, s = self.kind.get(), self.school.get()
         g = next((g for g, n in self.grade_names.items() if n == self.grade.get()), 0)      # 0 = 내 경지
-        self._fill(self.mtree, [r for r in self.martial if k in ("전체", r[5]) and s in ("전체", school(r))
+        self._fill(self.mtree, [r for r in self.martial if (k in ("전체", r[5]) or k == "심법" and r[6] == 4) and s in ("전체", school(r))
                                 and (not g or r[4][1] <= g and (r[4][2] <= 0 or g <= r[4][2]))], self.mq,      # 고른 경지에 없는 무예는 뺀다
                    lambda r: (r[0], r[5], school(r), r[1], self._realms(r), r[3], self._told(r)[2]), lambda r: r[3],
                    lambda r: int(self.quality.get()[0]), "3")      # 무예는 추가할 비급의 품질이 색을 정한다
@@ -1921,12 +2091,117 @@ class App:
             return None
         return self.rows[str(tree)].get(s[0])
 
+    def _item_ranks(self):
+        """목록에서 고른 아이템과 이름·종류·경지가 같고 품계만 다른 것들을 품계 칸에 넣는다"""
+        s = self._picked_items()
+        r = s[0] if len(s) == 1 else None      # 여러 줄을 고르면 품계는 각 줄 그대로다
+        self.ranks = {}
+        if r:
+            key = lambda x: (item_rank(x[1])[1], x[4][2:4])
+            mine, same = item_rank(r[1])[0], {}
+            for x in sorted((x for x in self.items if x[1] != NONAME and key(x) == key(r)), key=lambda x: abs(x[0] - r[0])):
+                same.setdefault(item_rank(x[1])[0], x)      # 같은 품계가 여럿이면 번호가 가장 가까운 것
+            same[mine] = r
+            name = {k: "%s (%s)" % (k or "일반", grade_name(x[4][0] if x[4] else 0)) for k, x in same.items()}
+            self.ranks = {name[k]: same[k] for k in sorted(same, key=RANKS.index)}
+            self.rank.set(name[mine])
+        else:
+            self.rank.set("")
+        self.rank_box.configure(values=list(self.ranks))
+        self._rank_info()
+
+    def _picked_items(self):
+        """목록에서 고른 아이템들 (Ctrl·Shift로 여러 줄)"""
+        rows = self.rows.get(str(self.itree), {})
+        return [rows[i] for i in self.itree.selection() if i in rows]
+
+    def _rank_info(self):
+        v = self._picked_items()
+        if len(v) > 1:
+            self.rank_info.configure(text="%d가지 선택: %s%s" % (len(v), ", ".join(r[1] for r in v[:4]), " 외 %d가지" % (len(v) - 4) if len(v) > 4 else ""))
+            return
+        r = self.ranks.get(self.rank.get())
+        self.rank_info.configure(text=" · ".join(x for x in (r[1], self._realm(r), self._effect(r)) if x) if r else "목록에서 아이템을 고르세요. Ctrl이나 Shift를 누른 채 누르면 여러 개를 고릅니다.")
+
     def _add_item(self):
+        v, to = self._picked_items(), self.to
+        if len(v) > 1:
+            n = self._int(self.count.get(), "개수", 1, 999999)
+            if n and (len(v) <= 30 or messagebox.askyesno("아이템 추가", "고른 아이템 %d가지를 %d개씩 모두 추가할까요?" % (len(v), n), parent=self.root)):
+                self.st.set("count", n)
+                self.worker.do(lambda: self.worker.eng.add_items([(r[0], n) for r in v], *to[:1] * bool(to[0])), lambda _: self.say(self._who(to) + "아이템 %d가지를 %d개씩 추가했습니다." % (len(v), n)))
+            return
         s = self._selected(self.itree)
+        s = s and self.ranks.get(self.rank.get(), s)
         n = s and self._int(self.count.get(), "개수", 1, 999999)
         if n:
             self.st.set("count", n)
-            self.worker.do(lambda: self.worker.eng.add_item(s[0], n), lambda r: self.say("%s %d개를 추가했습니다." % (s[1], n)))
+            self.worker.do(lambda: self.worker.eng.add_item(s[0], n, *to[:1] * bool(to[0])), lambda r: self.say(self._who(to) + "%s %d개를 추가했습니다." % (s[1], n)))
+
+    def _set_breaks(self):
+        """경지 표에 붙어 온 돌파 재료를 고를 수 있는 이름으로 묶는다"""
+        item, rows = {r[0]: r for r in self.items}, []
+        for r in sorted((r for r in self.data.get("grade", []) if len(r[4]) > 3 and r[4][3]), key=lambda r: (r[4][:2], r[0])):
+            v = [(item[i], n) for i, n in r[4][3] if i in item]
+            if v:
+                n = clean(r[4][2])
+                rows.append((n if n and n != r[1] else "%s %s" % (r[1], r[2]), v))      # 게임이 '결정'이라고만 적은 돌파는 '결정 초기'로
+        names = [n for n, _ in rows]
+        self.breaks = {}
+        for n, v in rows:
+            if names.count(n) > 1:      # 게임이 같은 이름으로 부르는 돌파(오도)는 돌파 재료로 구분한다
+                k = item_group(v[0][0]), v[0][0][4][2]
+                same = sum(1 for x, _ in v if (item_group(x), x[4][2]) == k)
+                n = "%s (%s%s)" % (n, v[0][0][1], " 등 %d개" % same if same > 1 else "")
+            self.breaks[n] = v
+        self.break_box.configure(values=list(self.breaks))
+        if self.brk.get() not in self.breaks:
+            self.brk.set(next(iter(self.breaks), ""))
+        self._break_info()
+
+    def _break_info(self):
+        v = self.breaks.get(self.brk.get(), [])
+        self.break_info.configure(text=", ".join(r[1] + (" %d개" % n if n > 1 else "") for r, n in v))
+
+    def _add_break(self):
+        k, to = self.brk.get(), self.to
+        v = self.breaks.get(k)
+        if not v:
+            self.say("세이브를 불러오면 돌파 재료 세트를 고를 수 있습니다.")
+            return
+        self.worker.do(lambda: self.worker.eng.add_items([(r[0], n) for r, n in v], *to[:1] * bool(to[0])), lambda _: self.say(self._who(to) + "%s 돌파 재료 %d가지를 추가했습니다." % (k, len(v))))
+
+    def _tab_changed(self, _):
+        self.st.set("tab", self.nb.index("current"))
+        if self.nb.tab("current", "text") == "운명":      # 게임에서 새로 얻은 운명도 보이게
+            self._load_held()
+
+    def _held_mark(self, i):
+        return "보유 중" if i in self.held else ""
+
+    def _load_held(self):
+        """받는 사람이 가진 운명을 다시 읽어 보유 표시를 맞춘다. 고른 줄과 스크롤은 그대로 둔다"""
+        to, e = self.to, self.worker.eng
+
+        def read():
+            try:
+                return set(e.lucks(*to[:1] * bool(to[0])))
+            except TrainerError:
+                return set()      # 세이브를 불러오기 전이거나 사라진 NPC
+
+        def done(v):
+            if to != self.to or v == self.held:
+                return
+            self.held, t = v, self.ltree
+            for it, r in self.rows.get(str(t), {}).items():
+                m = self._held_mark(r[0])
+                if t.full[it][4] != m:
+                    t.full[it][4] = m
+                    if it in t.shown:
+                        t.shown[it][4] = m
+                    t.set(it, "4", m)
+        if self.names:
+            self.worker.do(read, done)
 
     def _all_lucks(self):
         self.mine = None
@@ -1934,25 +2209,46 @@ class App:
 
     def _my_lucks(self):
         def done(r):
-            self.mine = r
+            self.mine, self.held = r, set(r)
             self._fill_lucks()
-        self.worker.do(self.worker.eng.lucks, done)
+        to = self.to
+        self.worker.do(lambda: self.worker.eng.lucks(*to[:1] * bool(to[0])), done)
 
     def _luck(self, add):
-        s = self._selected(self.ltree)
-        if not s:
+        v, to = self._picked(self.ltree), self.to
+        if not v:
             return
-        if not add and not messagebox.askyesno("운명 삭제", "'%s' 운명을 삭제할까요?" % s[1], parent=self.root):
+        if not add and not messagebox.askyesno("운명 삭제", "%s%s 운명을 삭제할까요?" % (to[1] + "의 " if to[0] else "", self._names_of(v)), parent=self.root):
             return
-        e = self.worker.eng
+        e, gone, skip = self.worker.eng, [], []
+        if add:      # 같은 계열을 함께 골랐으면 가장 높은 단계만 넣는다
+            top = {}
+            for r in v:
+                g, n = self.fate_line.get(r[0], (0, 0))
+                top[g] = max(top.get(g, n), n)
+            skip = [r for r in v if r[0] in self.fate_line and self.fate_line[r[0]][1] < top[self.fate_line[r[0]][0]]]
+            v = [r for r in v if r not in skip]
 
-        def done(_):
-            self.say("%s 운명을 %s했습니다." % (s[1], "추가" if add else "삭제"))
-            if self.mine is not None:
-                self._my_lucks()
-        self.worker.do(lambda: (e.add_luck if add else e.del_luck)(s[0]), done)
+        def run(r):
+            if add:
+                gone.extend(e.add_luck(r[0], *to[:1] * bool(to[0])) or ())
+            else:
+                e.del_luck(r[0], *to[:1] * bool(to[0]))
+
+        def done(ok):
+            more = " 같은 계열의 하위 단계는 지웠습니다: %s" % ", ".join(self.names[i][1] if i in self.names else str(i) for i in gone) if gone else ""
+            more += " 함께 고른 하위 단계는 넣지 않았습니다: %s" % self._names_of(skip) if skip else ""
+            self.say("%s%s 운명을 %s했습니다.%s" % (self._who(to) if add else to[1] + "의 " if to[0] else "", self._names_of(ok), "추가" if add else "삭제", more))
+            self._held_changed()
+        self._many("운명 추가" if add else "운명 삭제", v, run, done)
 
     def _swap_fate(self):
+        if self.to[0]:
+            self.say("역천개명 교체는 주인공만 할 수 있습니다. 능력치 탭에서 주인공을 골라 주세요.")
+            return
+        if len(self.ltree.selection()) > 1:
+            self.say("교체할 역천개명은 하나만 골라 주세요.")
+            return
         new = self._selected(self.ltree)
         if not new:
             return
@@ -1976,25 +2272,32 @@ class App:
                 def go(g=g, old=old):
                     w.destroy()
                     self.worker.do(lambda: self.worker.eng.swap_fate(g, new[0]),
-                                   lambda r: self.say("역천개명을 바꿨습니다: %s → %s" % (old, new[1])))
+                                   lambda r: (self.say("역천개명을 바꿨습니다: %s → %s" % (old, new[1])), self._held_changed()))
                 ttk.Button(f, text="%s · %s" % (self.grade_names.get(g, "%d단계" % g), old), command=go).pack(fill="x", pady=2)
             ttk.Button(f, text="취소", command=w.destroy).pack(pady=(10, 0))
             w.grab_set()
         self.worker.do(self.worker.eng.fates, pick)
 
     def _add_martial(self):
-        r = self._selected(self.mtree)
-        if not r:
-            return
-        e, mt, (_, lo, hi) = self.worker.eng, r[6], r[4][:3]
+        v, to, e, learn = self._picked(self.mtree), self.to, self.worker.eng, self.learn.get()
         pick = next((g for g, n in self.grade_names.items() if n == self.grade.get()), None)
         q = int(self.quality.get()[0])
 
-        def run():
-            g = min(max(pick or e.player_grade(), lo), hi if hi > 0 else 99)      # 해당 무예가 존재하는 경지로 맞춤
-            e.add_martial(mt, r[0], g, q)
-            return g
-        self.worker.do(run, lambda g: self.say("%s 비급(%s, 품질 %d)을 추가했습니다." % (r[1], self.grade_names.get(g, g), q)))
+        used, off = {}, []
+
+        def add(r):
+            lo, hi = r[4][1:3]
+            g = min(max(pick or (e.person_grade(to[0]) if to[0] else e.player_grade()), lo), hi if hi > 0 else 99)      # 해당 무예가 존재하는 경지로 맞춤
+            why = e.add_martial(r[6], r[0], g, q, *(to[0], learn) if to[0] else ())
+            used[r[0]] = g
+            if why:
+                off.append("%s(%s)" % (r[1], why))
+
+        def done(ok):
+            g = {used[r[0]] for r in ok}
+            self.say("%s%s 비급(%s품질 %d)을 %s했습니다." % (self._who(to), self._names_of(ok), "%s, " % self.grade_names.get(*g, *g) if len(g) == 1 else "", q,
+                                                    "배우게" if to[0] and learn else "추가") + (" 장착하지 못한 것: " + ", ".join(off[:4]) + (" 외 %d개" % (len(off) - 4) if len(off) > 4 else "") if off else ""))
+        self._many("비급 추가", v, add, done)
 
     def _selected_npc(self):
         """월드에 있는 NPC만 돌려준다 (대화·이벤트 NPC는 월드에 없어 값을 바꿀 수 없음)"""
@@ -2088,12 +2391,10 @@ class App:
             self.worker.do(lambda: self.worker.eng.set_school(ch), lambda r: self._load_school())
 
     def _add_extra(self):
-        r = self._selected(self.etree)
-        if not r:
-            return
+        v = self._picked(self.etree)
         e, t = self.worker.eng, EXTRA[self.extra.get()]
         fn = {"potmon": e.add_potmon, "godeye": e.add_god_eye, "sprite": e.add_sprite}[t]
-        self.worker.do(lambda: fn(r[0]), lambda _: self.say("%s 추가를 요청했습니다. 게임에서 확인해 주세요." % r[1]))
+        self._many(self.extra.get() + " 추가", v, lambda r: fn(r[0]), lambda ok: self.say("%s 추가를 요청했습니다. 게임에서 확인해 주세요." % self._names_of(ok)))
 
     def _fill_looks(self):
         self._fill(self.ktree, self.looks.d, self.kq, lambda r: (r["name"], SEX[r["sex"]], r.get("saved", ""), ", ".join(
@@ -2159,11 +2460,21 @@ class App:
         # 번역되지 않은 키(item_type_name…)나 0, ??? 는 이름으로 쓰지 않는다
         self.itypes = {r[0]: r[1] for r in self.data.get("itype", []) if re.search("[가-힣一-龥]", r[1]) and r[1] != NONAME}
         self._item_subs()
+        self._set_breaks()
         self.names, self.fate_ids = {r[0]: r for r in self.lucks}, {r[0] for r in self.data.get("fate", [])}
+        self.fate_line = {r[0]: (r[4][2], n) for n, r in enumerate(self.data.get("fate", [])) if len(r[4]) > 2 and r[4][2]}      # 단계가 있는 역천개명: (계열, 단계 순서)
+        self.slots = {**SLOTS, **getattr(self.worker.eng, "slots", {})}
+        self.kind_box.configure(values=self._kinds())
+        if self.kind.get() not in self._kinds():
+            self.kind.set("심법")
+        self.mine = None
+        self._set_to("", "")      # 다른 세이브의 NPC에게 주지 않게
         self.martial = []
         for t, name, mt in (("skill", "", 0), ("step", "신법", 3), ("ability", "심법", 4)):
             for r in self.data.get(t, []):
                 k = SKILL_KIND.get(r[4][0]) if t == "skill" else (name, mt)
+                if t == "ability" and r[4][0] in self.slots:
+                    k = ("심법(%s)" % self.slots[r[4][0]], mt)
                 if k and r[1] != "(이름 없음)":
                     self.martial.append(r + k)
         realms = [n for _, n in sorted(self.grade_names.items())]
@@ -2200,6 +2511,17 @@ class App:
                         return
                 elif k == "view":
                     self._show_view(v)
+                elif k == "leave":      # 다른 세이브의 NPC에게 주지 않게
+                    self.mine, self.person, self.people, self.attr_old = None, None, [], {}
+                    self._fill_people()
+                    self.person_name.configure(text="")
+                    self.person_info.configure(text="")
+                    for x in self.attr.values():
+                        x.set("")
+                    self._set_to("", "")
+                elif k == "enter":      # 다른 세이브일 수 있으므로 인물과 장소를 새로 읽는다
+                    self._load_npcs()
+                    self._load_places()
                 elif k == "mygrade":
                     self.my_grade = v
                     self._fill_martial()
@@ -2211,7 +2533,8 @@ class App:
                     v[0](v[1])
         except queue.Empty:
             pass
-        self.root.after(60, self._pump)
+        finally:      # 하나를 처리하다 오류가 나도 다음 소식은 계속 받는다
+            self.root.after(60, self._pump)
 
     def close(self):
         self._save_geometry()

@@ -1,17 +1,17 @@
 {
- "version": "1.2.0",
- "notes": "게임 조작이 멈추던 문제 수정, 아이템·무예에 경지 표시, 무예 설명과 아이템 효과를 실제 수치로 표시, 이름이 깨져 나오던 운명 정리",
+ "version": "1.3.0",
+ "notes": "고른 NPC에게 아이템·운명·비급 지급(비급은 바로 배우고 장착 가능), 여러 개 골라 한 번에 추가, 아이템 등급·품계 고르기, 돌파 재료 세트, 가방 크기 조절, 심법을 장착 칸별로 구분, 보유 중인 운명 표시와 역천개명 하위 단계 자동 정리, 연요호·호천안 수리, 일부 신통 이펙트로 게임이 느려지거나 꺼지던 오류 방지, 멈춘 게임 타이머 감지, 이름을 게임 표기로 통일",
  "files": {
-  "engine.py": "6a086f0dadc13c6127ff909643ab7ee831f4de1f7e97823dceb43fa7ebe49839",
+  "engine.py": "0fdc02f82500e3a36a093b9bd21bfcf9951a784d5d6a08314002f2abe9990bcf",
   "diag.py": "34fa11f15a25987591d343cf2639388e90a2804acfa279b3d9a78bc156972797",
   "mods.py": "e7383ee8c42a5dc7abeb8e5d2828d3fea3816cb8170371e6a8faae9c0b40ba87",
   "mod_korean.py": "e24bb94f84c8d391bcae32726bf238bdc1d15ea77004ae52d1061e16d8a0f972",
-  "trainer.pyw": "a22122e96e0de8e51c55fd0eef6ef1928ac4fdd36acb8b75b3bb2ad9bb0ef4bc",
+  "trainer.pyw": "e857910d563bc79df28e048284d97cbaae7dbca0fc15accc3060407b820ea38e",
   "updater.py": "0a69089c73a130fbe82d69c8c69d17753e1054d6806a92d88b2a45f57d0fcd61",
   "publish.py": "ba7bd69920a84bf842c15cdda1a2bdf39f906f71c0f5f1f96b9b6720a3eb7c92",
   "korean.json": "66a2389932a7d888b788f8475557ed3fd75ac5144f1656ee67c566ad74df6117"
  },
  "exe": {
-  "sha256": "42749f3c35b863feda6af582f168c82da414f3d63b77ecc1a6719b3a8ee2ca86"
+  "sha256": "f7afac348b3dc8552bd0eabc7ced84e669c090e460bcb2b2e497e4f4ada3be03"
  }
 }

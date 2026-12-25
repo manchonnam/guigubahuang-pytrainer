@@ -382,7 +382,7 @@ OFF_FRAME = 0x60       # game.Update 실행 횟수
 OFF_DROP = 0x68        # 드랍 확률 기준값 (만분율)
 OFF_ROLL = 0x70        # 드랍: rsp(8) + 원래 난수(4) + 바꾼 난수(4)
 OFF_LOCKS = 0x80       # 추가로 고정한 선천운명 ID 16개 (첫 번째 고정은 게임의 lockLuckID가 갖는다)
-OFF_RATES = 0xC0       # 수련 배수, 도심 배수, 탐색 범위 (각 4바이트)
+OFF_RATES = 0xC0       # 수련 배수, 도심 배수, 탐색 범위, 가방 칸 (각 4바이트)
 OFF_CODE = 0x100
 OFF_HOOKS = 0x800
 OFF_CALLS = 0x3000     # 메인 스레드용 호출 목록
@@ -391,10 +391,10 @@ OFF_DATA = 0x9000
 SIZE = 0x20000
 CALL_SIZE = 48         # fn, a, b, c, d, out
 
-FLAGS = ["god", "onehit", "mp", "sp", "dp", "cd", "item", "time", "study", "steal", "upgrade",
+FLAGS = ["floorfix", "god", "onehit", "mp", "sp", "dp", "cd", "item", "time", "study", "steal", "upgrade",
          "escape", "relation", "drop", "redluck", "luck9", "lockany", "pill", "durable", "view", "luckinf",
          "train10", "trainmax", "studyone", "perfect", "heart", "contract", "enter", "orangeluck",
-         "nomeet", "absorb", "godup", "doorup", "seed", "fastreal", "relicpick"]
+         "nomeet", "absorb", "godup", "doorup", "seed", "fastreal", "relicpick", "bag"]
 
 # NPC 응답 결과(1=수락)를 확인하는 'cmp dword ptr [r14+30h], 1' 명령
 _ACCEPT = ("41837E3001", 0x1800)
@@ -459,6 +459,11 @@ HOOKS = {
     "contract": ("PotMonMgr", "GetContractNum", 0, ("contract",)),
     "enter": ("MapBuildSchool", "OpenBuild", 0, ("enter",), ("4D8B811002000041FF9108020000", 0x200)),
     # 지도에서 밟아서 만나는 적: 두 함수 모두 만남만 처리한다 (일반 지역 / 특수 지형 1001)
+    # 전투 이펙트의 "장애물·바닥 숨기기" 명령. 숨긴 채 다음 방으로 넘어가면 게임이 장애물을 만들다 오류를 내고 멈춘다
+    "fx_floor": ("EffectCmdCtrl", "ActionBarrierAndFloor", 1, ("floorfix",)),
+    # 같은 보스용 이펙트가 주인공을 보스 방 한가운데 좌표로 옮기고 카메라를 크게 벌리는 명령 (작은 방에서는 방 밖으로 나가고 카메라가 굳는다)
+    "fx_move": ("EffectCmdCtrl", "SetPlayerUnit", 1, ("floorfix",)),
+    "fx_zoom": ("EffectCmdCtrl", "AddOrthoSize", 1, ("floorfix",)),
     "meet_move": ("WorldSpecialMonstAreaTrigger", "OnMovePoint", 1, ("nomeet",)),
     "meet_terr": ("WorldSpecialMonstTrigger1001", "OnSetPoint", 1, ("nomeet",)),
     "absorb": ("DevilDemonAbsorb", "GetAbsorbRate", 1, ("absorb",)),
@@ -468,6 +473,7 @@ HOOKS = {
     "seed": ("DataUnit/TaoistHeart", "SeedUpLevel", 2, ("seed",)),
     "fastreal": ("UIBase", "DelayTime", 3, ("fastreal",)),
     "relicpick": ("ConfGameDifficultyValue", "IsUnlock", 1, ("relicpick",)),
+    "bag": ("DataUnit/UnitDataProps", "GetGridMaxNum", 0, ("bag",)),      # 가방의 최대 칸. 화면과 가득 찼는지 검사가 모두 이 함수를 쓴다
 }
 
 # 일반 호출용 메서드: 이름 -> (클래스, 메서드, 인자 수)
@@ -507,7 +513,14 @@ METHODS.update({
 })
 # 게임의 타이머 (멈췄을 때 다시 돌린다)
 UNITY["MonoBehaviour"] = ("UnityEngine.CoreModule", "UnityEngine")
+# 비급을 배우고 장착까지 시키는 게임 함수 (게임이 만드는 NPC에게 쓰는 것). 모자란 자질과 도점을 채워 준다
+METHODS["StudyEquip"] = ("DramaFunction", "<CreateSoulSwordNpc>g__StudyAndEquip|344_3", 2)
+METHODS["MartialEquip"] = ("UnitActionMartialEquip", ".ctor", 2)
+METHODS["PotOwned"] = ("DevilDemonMgr", "IsOpenDevilDemon", 0)
+METHODS["PotUsable"] = ("DevilDemonMgr", "IsCanUse", 0)
+METHODS["EyeUsable"] = ("DataWorld/World/GodEyeData", "IsCanUse", 0)
 METHODS["TimerLoop"] = ("TimerMgr", "UpdateAllTime", 0)
+METHODS.update({"nowTime": ("Time", "get_time", 0), "nowUntime": ("Time", "get_unscaledTime", 0), "nowFrame": ("Time", "get_frameCount", 0)})
 # 캐릭터 생성 화면의 외형
 METHODS.update({
     "SetDress": ("UICreatePlayerFacade/FacadeItemData", "SetValueInID", 1), "LookUpdate": ("UICreatePlayerFacade", "UpdateFacade", 1),
@@ -580,7 +593,7 @@ TABLES = {
     "potmon": ("potmonBase", "ConfPotmonBase", "name", "abilityDesc", (), "PotmonBase"),
     "godeye": ("godEyeSkills", "ConfGodEyeSkills", "name", "desc", (), "GodEyeSkills"),
     "sprite": ("artifactSprite", "ConfArtifactSprite", "name", "", (), "ArtifactSprite"),
-    "fate": ("fateFeature", "ConfFateFeature", "", "", ("gradeMin", "gradeMax"), "FateFeature"),
+    "fate": ("fateFeature", "ConfFateFeature", "", "", ("gradeMin", "gradeMax", "group"), "FateFeature"),
     "story": ("dramaNpc", "ConfDramaNpc", "name", "", (), "DramaNpc"),
     "addnpc": ("modNpcAddWorld", "ConfModNpcAddWorld", "name1", "name2", ("sex",), "ModNpcAddWorld"),   # 모드가 월드에 넣는 NPC (성, 이름)
     "grade": ("roleGrade", "ConfRoleGrade", "gradeName", "phaseName", ("grade", "phase"), ""),
@@ -610,6 +623,7 @@ VALUE_TABLES = {
     "itemHobby": ("ConfItemHobby", (), ("effectValue",)),
     "itemRarityMaterials": ("ConfItemRarityMaterials", (), ("effect",)),
     "artifactShape": ("ConfArtifactShape", ("hp", "atk", "def", "crit", "critV", "guard", "guardV", "pfr", "mfr", "durable"), ()),
+    "roleGrade": ("ConfRoleGrade", ("grade", "phase", "quality", "growItemNum", "materialsNum"), ("qualityName", "itemShowA", "itemShowB")),
 }
 for _f, (_c, _n, _s) in VALUE_TABLES.items():
     if _f not in OPT_FIELDS["ConfMgr/Data"]:
@@ -622,6 +636,10 @@ EFFECTS = {"life": "수명", "escapeCD": "도망 대기시간", "escapeLuck": "�
 BATTLE = {"3": "atk", "4": "def", "5": "msp", "6": "hp", "7": "mp", "8": "sp"}      # 전투 효과 3001번이 바꾸는 능력치
 # 전투 단약 계열(효과 번호) -> [(값 이름, 표시 이름)]. 수치가 적힌 설명이 없어 게임의 값 표에서 직접 찾는다
 THROWN = {"30101": [("shwl", "위력")], "30102": [("hdz", "보호막")], "30107": [("hywl", "화염 위력")], "30108": [("drdywl", "적에게 주는 위력"), ("zjdywl", "자신이 받는 위력")]}
+
+# 돌파 창의 표에는 없지만 그 돌파에 필요한 아이템 (게임의 안내 글 기준): (경지, 단계) -> 아이템 ID. 등선 전에 선력을 만드는 선천일기 셋과 뇌겁을 막는 신령주
+BREAK_MORE = {(10, 1): (5082235, 5082245, 5082255, 7000066)}
+BREAK_COUNT = {5021404: 10, 5021714: 5}      # 여러 개가 필요한 것: 혼돈의 숨결, 상품 혼돈의 숨결
 
 
 class Values:
@@ -694,13 +712,16 @@ class Values:
 
 OPT_FIELDS["MapBuildBase"].append("allBuildSub")
 OPT_FIELDS["DataMgr"].append("dataGloble")
-OPT_FIELDS.setdefault("WorldUnitDynData", []).append("playerView")
+OPT_FIELDS.setdefault("WorldUnitDynData", []).extend(["playerView", "propGridNum"])
+OPT_FIELDS.setdefault("DataUnit/UnitDataProps", []).append("_unit")
 OPT_FIELDS["DataUnit/UnitInfoData"].append("artifactSpriteData")
 OPT_FIELDS["DataWorld/World"] += ["gameLevel", "animaWeapons", "devilDemonData", "resurgeCount"]
+OPT_FIELDS["DevilDemonMgr"] = ["devilDemonData"]
+OPT_FIELDS["DevilDemonMgr/DevilDemonData"] = ["isDamage", "repairMonth"]
 OPT_FIELDS["DataWorld/World/GodEyeData"] += ["isDamage", "repairMonth", "godEyeGrade"]
 OPT_FIELDS["ConfItemPropsItem"] += ["drop", "sale"]
 OPT_FIELDS["WorldUnitBase"] = ["allTask"]
-OPT_FIELDS["DataUnit/UnitInfoData"] += ["equips", "props", "allTask"]
+OPT_FIELDS["DataUnit/UnitInfoData"] += ["equips", "props", "allTask", "allActionMartial", "skillLeft", "skillRight", "ultimate", "step", "abilitys"]
 OPT_FIELDS.update({"DataProps/PropsData": ["soleID", "values"], "MapBuildTownStorage": ["data"], "MapBuildTownStorage/Data": ["propData"]})
 OPT_FIELDS["WorldMgr"].append("soulDevourSword")
 OPT_FIELDS["ConfMgr/Data"].append("soulDevourSwordEffects")
@@ -717,6 +738,7 @@ OPT_FIELDS.update({
     "UICreatePlayerFacade": ["manDressItems", "womanDressItems"], "UICreatePlayerFacade/FacadeItemData": ["_index", "offsetY", "values"],
 })
 OPT_FIELDS["game"].append("timer")
+OPT_FIELDS.update({"SceneBattle": ["battleMap"], "BattleMapMgr": ["roomNode"], "BattleRoomNode": ["roomBaseItem"], "ConfDungeonRoomBaseItem": ["height"]})
 OPT_FIELDS.update({"TimerMgr": ["isDestroy", "allTime", "allUntime", "allFrame"], "TimerCoroutine": ["call", "<isStop>k__BackingField", "<loop>k__BackingField"],
                    "ModelRenderTexture": ["renderTexture"]})
 OPT_FIELDS.update({"ConfRoleLogLocal": ["allConfList"], "ConfRoleLogLocalItem": ["kr", "ch"]})
@@ -738,18 +760,18 @@ SCHOOL = [("money", "영석"), ("medicina", "약재"), ("mine", "광재"), ("pro
 
 # 화면에 보여줄 능력치: (필드, 한국어)
 ATTRS = [
-    ("age", "나이(개월)"), ("life", "수명(개월)"), ("beauty", "매력"), ("reputation", "명성"),
-    ("standUp", "정도 수치"), ("standDown", "마도 수치"), ("abilityPoint", "도점"), ("talent", "오성"), ("luck", "행운"),
-    ("mood", "기분"), ("moodMax", "최대 기분"), ("health", "건강"), ("healthMax", "최대 건강"),
-    ("energy", "정력"), ("energyMax", "최대 정력"),
-    ("hp", "체력"), ("hpMax", "최대 체력"), ("mp", "영력"), ("mpMax", "최대 영력"), ("sp", "염력"), ("spMax", "최대 염력"),
-    ("attack", "공격"), ("defense", "방어"), ("footSpeed", "각력"), ("moveSpeed", "이동 속도"),
-    ("crit", "회심"), ("critValue", "회심 배수"), ("guard", "호심"), ("guardValue", "호심 배수"),
-    ("phycicalFree", "무공 저항"), ("magicFree", "영근 저항"),
+    ("age", "연령(개월)"), ("life", "수명(개월)"), ("beauty", "매력"), ("reputation", "명성"),
+    ("standUp", "정도 수치"), ("standDown", "마도 수치"), ("abilityPoint", "수도 점수"), ("talent", "오성"), ("luck", "행운"),
+    ("mood", "기분"), ("moodMax", "기분 상한"), ("health", "건강"), ("healthMax", "건강 상한"),
+    ("energy", "정력"), ("energyMax", "정력 상한"),
+    ("hp", "체력"), ("hpMax", "최대 체력"), ("mp", "영력"), ("mpMax", "최대 영력"), ("sp", "집중력"), ("spMax", "최대 집중력"),
+    ("attack", "공격력"), ("defense", "방어력"), ("footSpeed", "각력"), ("moveSpeed", "이동속도"),
+    ("crit", "회심"), ("critValue", "치명타 배수"), ("guard", "호심"), ("guardValue", "치명타 저항 배수"),
+    ("phycicalFree", "공법 내성"), ("magicFree", "영근 내성"),
     ("basisBlade", "도법"), ("basisSpear", "창법"), ("basisSword", "검법"),
     ("basisFist", "권법"), ("basisPalm", "장법"), ("basisFinger", "지법"),
-    ("basisFire", "화 영근"), ("basisFroze", "수 영근"), ("basisThunder", "뇌 영근"),
-    ("basisWind", "풍 영근"), ("basisEarth", "토 영근"), ("basisWood", "목 영근"),
+    ("basisFire", "화영근"), ("basisFroze", "수영근"), ("basisThunder", "뇌영근"),
+    ("basisWind", "풍영근"), ("basisEarth", "토영근"), ("basisWood", "목영근"),
     ("refineElixir", "연단"), ("refineWeapon", "연기"), ("geomancy", "풍수"),
     ("symbol", "부적"), ("herbal", "약재"), ("mine", "광재"),
 ]
@@ -760,6 +782,7 @@ class Engine:
         self.process_name = process_name
         self.log = log or (lambda s: None)
         self.item_conf = None
+        self.slots = {}
         self.lock = threading.RLock()
         self.mem = None
         self.base = self.buf = 0
@@ -1197,6 +1220,15 @@ class Engine:
         elif name == "view":
             need("view")
             a.rip("8B05", self.buf + OFF_RATES + 8).raw("C3")            # 원래 값 대신 정한 칸 수
+        elif name == "bag":
+            # 주인공의 가방만. 원래 칸 수가 더 크면 원래대로 둔다 (소지품이 넘치지 않게)
+            need("bag")
+            a.raw("48 8B41 %02X" % self.o("DataUnit/UnitDataProps", "_unit")).raw("48 85C0").j(JE, "orig").rip("48 3B05", PL).j(JNE, "orig")
+            for c, f in (("WorldUnitBase", "data"), ("WorldUnitData", "dynUnitData")):
+                a.raw("48 8B40 %02X 48 85C0" % self.o(c, f)).j(JE, "orig")
+            a.raw("48 8B80").raw(struct.pack("<I", self.o("WorldUnitDynData", "propGridNum")).hex()).raw("48 85C0").j(JE, "orig")
+            a.raw("48 89C1 31D2 48 83EC28").rip("E8", self._method_addr("DynValue")).raw("48 83C428")
+            a.rip("8B0D", self.buf + OFF_RATES + 12).raw("39C8 0F4CC1 C3")
         elif name == "luckinf":
             # 좋은 운명(등급 1 이상)만 매달 1씩 줄기 전에 1을 더해 둔다. 해로운 운명은 그대로 끝난다.
             need("luckinf")
@@ -1242,6 +1274,19 @@ class Engine:
         elif name == "enter":
             need("enter")
             a.raw("31C0").rip("E9", self._site(name) + 14)              # 출입 검사 결과 = 통과
+        elif name == "fx_floor":
+            need("floorfix")
+            a.raw("C3")
+        elif name in ("fx_move", "fx_zoom"):
+            need("floorfix")
+            if name == "fx_zoom":      # "12|999|True" 만 막는다. 다른 이펙트의 카메라 연출은 그대로 둔다
+                a.raw("48 85D2").j(JE, "orig").raw("837A 10 0B").j(JNE, "orig")
+                a.raw("48 B8 3100 3200 7C00 3900 48 3942 14").j(JNE, "orig")
+            a.raw("51 52 48 83EC 28 31C9").rip("E8", self._method_addr("inBattle")).raw("48 83C4 28 5A 59")
+            for c, f in (("SceneBattle", "battleMap"), ("BattleMapMgr", "roomNode"), ("BattleRoomNode", "roomBaseItem")):
+                a.raw("48 85C0").j(JE, "orig").raw("48 8B40 %02X" % self.o(c, f))
+            a.raw("48 85C0").j(JE, "orig").raw("8378 %02X 32" % self.o("ConfDungeonRoomBaseItem", "height")).j(JGE, "orig")      # 높이 50칸 이상인 보스 방은 그대로
+            a.raw("C3")
         elif name in ("meet_move", "meet_terr"):
             need("nomeet")
             a.raw("C3")
@@ -1423,11 +1468,11 @@ class Engine:
                     if n in self.installed and not any(self.flags[f] for f in h[3]):
                         self._unhook(n)
 
-    def set_rates(self, train, heart, view=20):
-        """빠른 수련과 도심 견고의 배수, 탐색 범위(칸)"""
+    def set_rates(self, train, heart, view=20, bag=0):
+        """빠른 수련과 도심 견고의 배수, 탐색 범위(칸), 가방 크기(칸)"""
         with self.lock:
             if self.mem:
-                self.mem.write(self.buf + OFF_RATES, struct.pack("<3i", train, heart, view))
+                self.mem.write(self.buf + OFF_RATES, struct.pack("<4i", train, heart, view, bag))
 
     def player_view(self):
         """탐색 범위: (기본값, 운명 등의 효과를 더한 값). 게임이 계산한 값을 읽기만 한다"""
@@ -1615,26 +1660,68 @@ class Engine:
                     self.mem.w_i32(pr + a, v)
 
     # ---------------- 동작
-    def add_item(self, item_id, count):
+    def add_item(self, item_id, count, uid=""):
+        """uid: 받을 NPC의 고유 ID. 비우면 주인공"""
         with self.lock:
-            self._need_player()
+            to = self._person(uid)
             c = self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", "itemProps")
             if not any(self.mem.i32(x + self.o("ConfBaseItem", "id")) == item_id for x in self._list(self._p(c, "ConfItemPropsBase", "_allConfList"))):
                 raise TrainerError("게임에 없는 아이템 번호입니다: %d" % item_id)      # 게임은 확인하지 않고 깨진 아이템을 넣는다
             # AddProps를 직접 부르면 고유번호 문자열이 없어 게임이 거부하므로, 게임이 보상을 줄 때 쓰는 함수를 쓴다
-            self._invoke("RewardProp", self._p(self._need_player(), "WorldUnitBase", "data"), [("i", item_id), ("i", count), ("b", False)])
+            self._invoke("RewardProp", self._p(to, "WorldUnitBase", "data"), [("i", item_id), ("i", count), ("b", False)])
+
+    def add_items(self, pairs, uid=""):
+        """여러 아이템을 차례로 넣는다. pairs: [(ID, 개수)]. 하나라도 게임에 없으면 아무것도 넣지 않는다"""
+        with self.lock:
+            to = self._person(uid)
+            c = self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", "itemProps")
+            have = {self.mem.i32(x + self.o("ConfBaseItem", "id")) for x in self._list(self._p(c, "ConfItemPropsBase", "_allConfList")) if x}
+            for i, _ in pairs:
+                if i not in have:
+                    raise TrainerError("게임에 없는 아이템 번호입니다: %d" % i)
+            for k, (i, n) in enumerate(pairs):
+                try:
+                    self._invoke("RewardProp", self._p(to, "WorldUnitBase", "data"), [("i", i), ("i", n), ("b", False)])
+                except TrainerError as e:
+                    raise TrainerError("%d가지 중 %d가지만 넣고 멈췄습니다. %s" % (len(pairs), k, e))
 
     def add_money(self, count):
         with self.lock:
             self._invoke("Money", self._p(self._need_player(), "WorldUnitBase", "data"), [("i", count)])
 
-    def add_luck(self, luck_id):
-        with self.lock:
-            self._action(self._need_player(), "UnitActionLuckAdd", "LuckAdd", [("i", luck_id)])
+    def _fate_lines(self):
+        """역천개명의 계열과 단계: {운명 ID: (계열, 단계 순서)}. 계열이 0이면 단계가 없다. 게임도 표에 적힌 순서로 위아래를 가린다"""
+        c = self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", "fateFeature")
+        g = self.o("ConfFateFeatureItem", "group")
+        rows = self._list(self._p(c, "ConfFateFeatureBase", "_allConfList"))
+        return {self.mem.i32(x + self.o("ConfBaseItem", "id")): (self.mem.i32(x + g), n) for n, x in enumerate(rows) if x}
 
-    def del_luck(self, luck_id):
+    def add_luck(self, luck_id, uid=""):
+        """역천개명이면 같은 계열의 하위 단계를 지워 가장 높은 단계만 남긴다. 반환: 지운 운명 ID들
+
+        게임도 상위를 넣을 때 하위를 지우지만 하나만 지우고, 상위가 있는데 하위를 넣는 것은 막지 않는다."""
         with self.lock:
-            self._action(self._need_player(), "UnitActionLuckDel", "LuckDel", [("i", luck_id)])
+            low, held = [], []
+            lines = self._fate_lines()
+            group, at = lines.get(luck_id, (0, 0))
+            if group:
+                held = self.lucks(uid)
+                same = [i for i in held if lines.get(i, (0, 0))[0] == group]
+                if any(lines[i][1] > at for i in same):
+                    raise TrainerError("같은 계열의 상위 역천개명을 이미 가지고 있습니다. 하위 단계로 바꾸려면 상위를 먼저 삭제해 주세요.")
+                low = [i for i in same if lines[i][1] < at]
+            if not (low and luck_id in held):      # 이미 가진 상위를 다시 넣으면 남아 있던 하위만 정리한다
+                self._action(self._person(uid), "UnitActionLuckAdd", "LuckAdd", [("i", luck_id)])
+            if low:
+                left = self.lucks(uid)
+                for i in low:
+                    if i in left:
+                        self.del_luck(i, uid)
+            return low
+
+    def del_luck(self, luck_id, uid=""):
+        with self.lock:
+            self._action(self._person(uid), "UnitActionLuckDel", "LuckDel", [("i", luck_id)])
 
     def _check_action(self, boxed, why=()):
         code = self.mem.i32(boxed + 0x10) if boxed else 0
@@ -1673,10 +1760,24 @@ class Engine:
                 self._invoke("setTimeScale", 0, [("f", v)])
 
     # ---------------- 무예·이동·관계·종문·호요
-    def add_martial(self, martial_type, base_id, grade, level):
-        """비급을 가방에 넣는다. 게임의 보상 생성 함수를 써서 부가 효과도 정상적으로 붙는다."""
+    def _bag(self, unit):
+        return [x for x in self._list(self._p(self._p(self._info(unit), "DataUnit/UnitInfoData", "propData"), "DataProps", "allProps")) if x]
+
+    def _worn(self, unit):
+        """장착한 무예의 고유 ID: (심법을 뺀 나머지, 심법 칸 차례대로). 빈 칸은 빈 글자"""
+        i, U, m = self._info(unit), "DataUnit/UnitInfoData", self.mem
+        text = lambda v: m.string(v) if v else ""
+        arr = self._p(i, U, "abilitys")
+        n = min(max(m.i32(arr + 0x18), 0), 32) if arr else 0
+        return [text(self._p(i, U, f)) for f in ("skillLeft", "skillRight", "ultimate", "step")], [text(m.u64(arr + 0x20 + 8 * k)) for k in range(n)]
+
+    def add_martial(self, martial_type, base_id, grade, level, uid="", learn=False):
+        """비급을 가방에 넣는다. 게임의 보상 생성 함수를 써서 부가 효과도 정상적으로 붙는다. learn: 받은 NPC가 바로 배우고 장착한다.
+
+        반환: 배웠지만 장착하지 못했으면 그 이유, 아니면 빈 글자"""
         with self.lock:
-            p = self._need_player()
+            p = self._person(uid)
+            had = set(self._bag(p)) if uid and learn else ()
             with self._objs(("obj", "RandomGetRewardData")) as (r,):
                 self._invoke("MartialArg", r, [("i", martial_type), ("i", level), ("i", grade)])
                 self.mem.w_i32(r + self.o("RandomGetRewardData", "baseID"), base_id)
@@ -1687,6 +1788,36 @@ class Engine:
                     self._invoke("RewardItem", self._p(p, "WorldUnitBase", "data"), [("o", obj), ("b", False)])
                 finally:
                     self._free([h])
+            if uid and learn:
+                new = [x for x in self._bag(p) if x not in had]
+                if len(new) != 1:
+                    raise TrainerError("비급은 건넸지만 어느 것인지 찾지 못해 배우게 하지 못했습니다.")
+                sole = self.mem.string(self._p(new[0], "DataProps/PropsData", "soleID"))
+                try:
+                    self._invoke("StudyEquip", 0, [("o", p), ("o", new[0])])
+                except TrainerError as e:
+                    if "응답하지" in str(e):
+                        raise
+                got = next((v for k, v in self._dict(self._p(self._info(p), "DataUnit/UnitInfoData", "allActionMartial")) if self.mem.string(k) == sole), 0)
+                if not got:
+                    raise TrainerError("비급은 가방에 넣었지만 배우지 못했습니다. NPC의 경지보다 높은 비급일 수 있습니다.")
+                rest, abil = self._worn(p)
+                if sole in rest + abil:
+                    return ""
+                if martial_type != 4:
+                    return "게임이 장착을 허락하지 않음"
+                if "" not in abil:
+                    return "심법 칸이 가득 참"
+                # 게임 함수는 같은 종류의 심법이 없으면 첫 칸만 쓰려 해서, 첫 칸이 차 있으면 직접 빈 칸에 장착한다
+                try:
+                    self._action(p, "UnitActionMartialEquip", "MartialEquip", [("o", got), ("i", abil.index(""))],
+                                 {0x3D: "심법 점수가 모자람", 0x3F: "같은 종류의 심법을 이미 장착함", 10: "높은 경지 무예의 장착 한도를 넘음"})
+                except TrainerError as e:
+                    if "응답하지" in str(e):
+                        raise
+                    return str(e)
+                return "" if sole in self._worn(p)[1] else "게임이 장착을 허락하지 않음"
+            return ""
 
     def position(self):
         with self.lock:
@@ -1767,8 +1898,11 @@ class Engine:
 
     def player_grade(self):
         """주인공 경지 단계 (1=연기 …)"""
+        return self.person_grade("")
+
+    def person_grade(self, uid):
         with self.lock:
-            pr = self._p(self._info(self._need_player()), "DataUnit/UnitInfoData", "propertyData")
+            pr = self._p(self._info(self._person(uid)), "DataUnit/UnitInfoData", "propertyData")
             return self.grades.get(self.mem.i32(pr + self.o("DataUnit/PropertyData", "gradeID")), (1, ""))[0]
 
     def add_potmon(self, pid):
@@ -1851,9 +1985,9 @@ class Engine:
         raw = self.mem.read(ent + 0x20, cnt * 24)
         return [(k, v) for h, _, k, v in struct.iter_unpack("<iiQQ", raw) if h >= 0 and v]
 
-    def lucks(self):
+    def lucks(self, uid=""):
         with self.lock:
-            p = self._need_player()
+            p = self._person(uid)
             out = []
             for l in self._list(self._p(p, "WorldUnitBase", "allLuck")):
                 try:
@@ -1968,6 +2102,38 @@ class Engine:
         return {t: self.mem.i32(t + 0x24) for t in self._list(self._p(tm, "TimerMgr", "allFrame"))
                 if t and self.mem.u8(t + loop) and not self.mem.u8(t + stop)}
 
+    def timer_marks(self):
+        """멈췄는지 지켜볼 때 쓰는 읽기 전용 값. 게임에 아무것도 시키지 않는다"""
+        with self.lock:
+            tm = self._p(self._game(), "game", "timer")
+            return self._timer_marks(tm) if tm and not self.mem.u8(tm + self.o("TimerMgr", "isDestroy")) else {}
+
+    def _due_timers(self, tm):
+        """지금 돌 차례인 타이머를 게임이 처리하는 순서대로: [(타이머, 반복 여부, 마지막으로 돈 때)]"""
+        m, out = self.mem, []
+        stop, loop = (self.o("TimerCoroutine", "<%s>k__BackingField" % k) for k in ("isStop", "loop"))
+        for f, call, fmt in (("allTime", "nowTime", "<ff"), ("allUntime", "nowUntime", "<ff"), ("allFrame", "nowFrame", "<ii")):
+            now = struct.unpack(fmt[:2], m.read(self._invoke(call, 0) + 0x10, 4))[0]
+            for t in self._list(self._p(tm, "TimerMgr", f)):
+                if t and not m.u8(t + stop):
+                    raw = m.read(t + 0x20, 8)
+                    wait, last = struct.unpack(fmt, raw)
+                    if now - last >= wait:
+                        out.append((t, bool(m.u8(t + loop)), raw[4:]))
+        return out
+
+    def _bad_timer(self, tm, due):
+        """다시 돌리자마자 또 멈췄을 때 오류를 낸 반복 타이머. 한 번만 도는 타이머가 낸 오류면 게임이 알아서 빼므로 0"""
+        m, stop = self.mem, self.o("TimerCoroutine", "<isStop>k__BackingField")
+        left = {t for f in ("allTime", "allUntime", "allFrame") for t in self._list(self._p(tm, "TimerMgr", f))}
+        for t, loop, last in due:      # 앞에서부터 처리하므로 돌지 못한 첫 타이머가 오류를 낸 것
+            if t in left:
+                if m.u8(t + stop):
+                    return 0
+                if loop and m.read(t + 0x24, 4) == last:
+                    return t
+        return 0
+
     def _timers_dead(self, tm):
         """반복 타이머가 있는데 몇 프레임이 지나도 하나도 돌지 않으면 멈춘 것"""
         a = self._timer_marks(tm)
@@ -1979,16 +2145,20 @@ class Engine:
 
     def heal_timers(self):
         """타이머 하나가 오류를 내면 게임의 모든 타이머가 멈춰 화면 조작이 막힌다. 멈췄으면 고장 난 것을 빼고 다시 돌린다.
-        반환: True=되살림, False=정상이라 할 일 없음"""
+        반환: True=되살림, False=정상이라 할 일 없음, None=되살리지 못함 (전투 중에는 시도하지 않는다)"""
         with self.lock:
             m, tm = self.mem, self._p(self._game(), "game", "timer")
             if not tm or m.u8(tm + self.o("TimerMgr", "isDestroy")) or not self._timers_dead(tm):
                 return False
-            for _ in range(5):
+            if self._invoke("inBattle", 0):      # 전투 방을 만들다 난 오류면 다시 돌릴 때마다 방을 또 만들어 게임이 꺼진다
+                return None
+            stop, seen = self.o("TimerCoroutine", "<isStop>k__BackingField"), set()
+            for _ in range(8):
                 for f in ("allTime", "allUntime", "allFrame"):
                     for t in self._list(self._p(tm, "TimerMgr", f)):
                         if t and self._broken_timer(t):
-                            m.write(t + self.o("TimerCoroutine", "<isStop>k__BackingField"), b"\1")
+                            m.write(t + stop, b"\1")
+                due = self._due_timers(tm)
                 it, h = self._invoke("TimerLoop", tm, pin=True)
                 try:
                     self._invoke("StartCoroutine", tm, [("o", it)])
@@ -1996,7 +2166,12 @@ class Engine:
                     self._free([h])
                 if not self._timers_dead(tm):
                     return True
-            raise TrainerError("게임의 타이머가 멈춰 있습니다. 저장할 수 있으면 저장한 뒤 게임을 다시 켜 주세요.")
+                bad = self._bad_timer(tm, due)
+                if bad in seen:                  # 두 번이나 게임을 멈춘 반복 타이머만 끈다
+                    m.write(bad + stop, b"\1")
+                elif bad:
+                    seen.add(bad)
+            return None
 
     def _broken_timer(self, t):
         """그림이 이미 지워진 그림 정리 타이머인지"""
@@ -2220,7 +2395,7 @@ class Engine:
             return len(new)
 
     def set_relic(self, kind):
-        """가지고 있는 신기를 바꾼다. 1=쌍어패 2=호천안 3=귀축마호"""
+        """가지고 있는 신기를 바꾼다. 1=쌍어패 2=호천안 3=연요호"""
         with self.lock:
             self._need_player()
             l = self._p(self._world_data(), "DataWorld/World", "animaWeapons")
@@ -2373,17 +2548,34 @@ class Engine:
         return {k: v for h, _, k, v in struct.iter_unpack("<4i", raw) if h >= 0}
 
     def repair_relics(self):
-        """부서진 신기를 고친다. 반환: 고친 개수"""
+        """손상된 연요호와 호천안을 고친다. 반환: 고친 신기의 이름들
+
+        보통은 repairMonth(수리가 끝나는 달)까지 못 쓰고, 가장 높은 난이도에서는 isDamage가 켜져 영영 못 쓴다.
+        연요호는 게임이 DevilDemonMgr에 따로 들고 있는 값을 쓰고 저장할 때 세이브 쪽 사본을 덮어쓰므로 둘 다 고친다."""
         with self.lock:
             self._need_player()
-            w, n = self._world_data(), 0
-            for f, c in (("godEyeData", "DataWorld/World/GodEyeData"), ("devilDemonData", "DataWorld/World/DevilDemonData")):
-                d = self._p(w, "DataWorld/World", f)
-                if d and self.mem.u8(d + self.o(c, "isDamage")):
-                    self.mem.write(d + self.o(c, "isDamage"), b"\0")
-                    self.mem.w_i32(d + self.o(c, "repairMonth"), 0)
-                    n += 1
-            return n
+            W, m, out = "DataWorld/World", self.mem, []
+            yes = lambda *a: bool((lambda r: r and m.u8(r + 0x10))(self._invoke(*a)))
+
+            def fix(d, c):
+                if d:
+                    m.write(d + self.o(c, "isDamage"), b"\0")
+                    m.w_i32(d + self.o(c, "repairMonth"), 0)
+            w = self._world_data()
+            eye = self._p(w, W, "godEyeData")
+            mg = self._p(self._p(self._p(self._game(), "game", "world"), "WorldMgr", "devilDemonMgr"), "DevilDemonMgr", "devilDemonData") and \
+                self._p(self._p(self._game(), "game", "world"), "WorldMgr", "devilDemonMgr")
+            if eye and not yes("EyeUsable", eye):
+                fix(eye, W + "/GodEyeData")
+                out.append(("호천안", yes("EyeUsable", eye)))
+            if mg and yes("PotOwned", 0) and not yes("PotUsable", mg):
+                fix(self._p(mg, "DevilDemonMgr", "devilDemonData"), "DevilDemonMgr/DevilDemonData")
+                fix(self._p(w, W, "devilDemonData"), W + "/DevilDemonData")
+                out.append(("연요호", yes("PotUsable", mg)))
+            bad = [n for n, ok in out if not ok]
+            if bad:
+                raise TrainerError("%s: 고쳤지만 게임이 아직 사용할 수 없다고 합니다." % ", ".join(bad))
+            return [n for n, _ in out]
 
     def set_sprite_intimacy(self, v):
         """기령 친밀도. 반환: 바꾼 기령 수"""
@@ -2688,6 +2880,27 @@ class Engine:
             put(i, ["%s %d" % (label(k), v) for k, v in r.items() if v > 0 and label(k)])
         return out
 
+    def _breaks(self, rows, text, items):
+        """{경지 표 ID: (돌파 이름, ((아이템 ID, 개수), ...))}. 게임의 돌파 창이 보여 주는 재료 중 등급이 가장 높은 것으로 필요한 수만큼 고른다.
+        같은 천재지보는 두 번 넣을 수 없어 서로 다른 것으로 고른다"""
+        level = {r[0]: r[4][0] for r in items}
+        out, seen = {}, set()
+
+        def best(s, n):
+            v = [int(x) for x in re.findall(r"\d+", s) if int(x) in level]
+            v = sorted(dict.fromkeys(v), key=lambda i: -level[i])      # 등급이 같으면 게임이 적은 순서
+            return v[:n] if n > 0 else v
+        for i, r in rows.items():
+            ids = best(r["itemShowA"], r["growItemNum"]) + (best(r["itemShowB"], r["materialsNum"]) if r["materialsNum"] > 0 else [])
+            if not ids:
+                continue
+            ids += [x for x in BREAK_MORE.get((r["grade"], r["phase"]), ()) if x in level]
+            v = tuple((x, BREAK_COUNT.get(x, 1)) for x in ids)
+            if (r["grade"], r["phase"], v) not in seen:      # 등선은 같은 줄이 네 번 적혀 있다
+                seen.add((r["grade"], r["phase"], v))
+                out[i] = (text.get(r["qualityName"], ""), v)
+        return out
+
     def load_names(self, progress=lambda s: None):
         """게임에 로드된 목록(모드 포함)을 한국어로 읽는다.
         반환: {표: [(id, 이름, 설명, 이름 키, 숫자 필드들)]}. 숫자 필드는 TABLES에 적은 순서이고, 아이템은 맨 뒤에 경지와 효과 글이 붙는다.
@@ -2740,7 +2953,7 @@ class Engine:
             except TrainerError:
                 continue
             addr[key] = v
-            if key in want or key.startswith(("s_", "modEffectType1Name_")):
+            if key in want or key.startswith(("s_", "modEffectType1Name_", "role_grade_grow_", "ability_name_last")):
                 read(key)
         # 글 속의 다른 글 {#areaName7}을 그 글로 바꾼다
         ref = re.compile(r"\{#(\w+)\}")
@@ -2756,6 +2969,7 @@ class Engine:
         # 글자표에 없는 키(role_feature_postnatal_name146 …)는 이름이 아니므로 보여 주지 않는다. 모드가 직접 적은 이름은 그대로 쓴다
         t = lambda k: text.get(k, "" if k == "0" or re.fullmatch(r"[A-Za-z]+_\w*\d", k) else k)
         out = {n: [(i, t(a) or "(이름 없음)", t(b), a, x) for i, a, b, x in rs] for n, rs in raw_t.items()}
+        self.slots = {i: text["ability_name_last%d" % i] for i in range(1, 9) if text.get("ability_name_last%d" % i)}      # 심법 장착 칸의 이름
         self.grades = {i: (x[0], "%s %s" % (a, b)) for i, a, b, _, x in out["grade"]}
         self.grade_names = {}
         for i, a, _, _, x in out["grade"]:
@@ -2771,6 +2985,8 @@ class Engine:
         self.values = v
         eff = self._effects(tables, text, out["items"], {r[0]: r[1] for r in out["lucks"] if r[1] != "(이름 없음)"})
         out["items"] = [r[:2] + (v.text(r[2], r[4][3], r[4][0]), r[3], r[4] + (eff.get(r[0], ""),)) for r in out["items"]]
+        br = self._breaks(tables["roleGrade"], text, out["items"])
+        out["grade"] = [r[:4] + (r[4] + br.get(r[0], ("", ())),) for r in out["grade"]]
         # 금색(天) 운명은 등급 숫자가 적색과 같은 6이고 그룹 50으로만 구분된다. 트레이너에서는 7등급으로 둔다
         out["lucks"] = [r[:4] + ((r[4][0], 7 if r[4][0] == 1 and r[4][2] == 50 else r[4][1]),) for r in out["lucks"]]
         lk = {r[0]: r for r in out["lucks"]}
