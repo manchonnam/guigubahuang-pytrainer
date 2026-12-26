@@ -11,12 +11,12 @@ import threading
 import time
 import tkinter as tk
 import zlib
-from tkinter import filedialog, font as tkfont, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, simpledialog, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, HERE)
-from engine import ATTRS, HOOKS, METHODS, TYPED, LOOK_Y, LOOKS, RELATIONS, SCHOOL, SKILL_KIND, TABLES, Engine, TrainerError, find_pid  # noqa: E402
+from engine import brew_text, craft_ready, craft_text, guide_block, guide_ready, guide_spots, guide_text, ATTRS, BREAK_COUNT, HINTS, STEPS, HOOKS, METHODS, TYPED, LOOK_Y, LOOKS, RELATIONS, SCHOOL, SKILL_KIND, TABLES, Engine, TrainerError, find_pid  # noqa: E402
 from mods import ModIndex, clean, find_game, norm  # noqa: E402
 import updater  # noqa: E402
 from diag import Diary  # noqa: E402
@@ -136,6 +136,8 @@ COLUMNS = [
         ("mapspeed", "이동 가속", "지도에서 걷는 속도입니다. 게임 기본값은 3이고 숫자가 클수록 빠릅니다."),
         ("view", "탐색 범위 증가", "이동할 때 밝혀지는 범위(칸)입니다. 게임 기본값은 세이브를 불러오면 여기에 나옵니다. (1~50)"),
         ("farview", "시야 상한 증가", "지도를 얼마나 멀리 축소해서 볼 수 있는지 정합니다. 게임 기본값은 1.5배이고 숫자가 클수록 멀리 보입니다. (1~10)"),
+        ("clicktp", "클릭 순간이동", "고른 키를 누른 채 지도를 클릭하면 그 칸으로 바로 이동합니다. 키를 누르지 않은 클릭은 평소처럼 걸어갑니다."),
+        ("auction", "경매장 항상 열기", "주인공이 마을에 들어가거나 가까이 가면 닫혀 있는 경매장이 열립니다. 물건은 그때 새로 뽑힙니다. 끄면 게임의 원래 주기로 돌아갑니다."),
     ])],
     [("수련·성장", [
         ("study", "비급 자질 조건 무시", "자질이 부족해도 비급을 배울 수 있습니다."),
@@ -154,7 +156,8 @@ COLUMNS = [
     ])],
 ]
 OPTIONS = [g for c in COLUMNS for g in c]
-TUNE = ("mapspeed", "farview")      # 후킹이 아니라 지도 값을 주기적으로 맞추는 기능
+TUNE = ("mapspeed", "farview", "auction")      # 후킹이 아니라 주기적으로 맞추는 기능
+CLICK_KEYS = {"Ctrl": 0x11, "Shift": 0x10}      # 클릭 순간이동에서 함께 누를 키
 RATES = {"train10": "train_rate", "heart": "heart_rate", "view": "view_range", "bag": "bag_size"}      # 배수를 직접 넣는 기능 -> 저장 이름
 START_LUCKS = [[2804, "식혼검"], [2805, "음양안"], [2806, "연화검의"], [2803, "용조영식"], [1523, "천삼재"], [1524, "지삼재"], [1720, "귀곡외문"],
                [2426, "귀곡내문"], [2002, "무성환생"]]      # 처음 골라 둔 선천 운명
@@ -175,6 +178,8 @@ RANKS = ["", "범품", "하품", "중품", "양품", "상품", "극품", "선품
 GOLD = (2804, 2805, 2806)      # 금색 선천운명: 식혼검, 음양안, 연화검의
 KINDS = ["전체", "무예", "영기", "절기", "신통", "신법", "심법"]
 SLOTS = {1: "경", 2: "공", 3: "식", 4: "결", 5: "록", 6: "비권", 7: "신공", 8: "대법"}      # 심법 장착 칸(심법 표의 type). 같은 칸의 심법은 하나만 장착된다
+GROWTH = {"heart": "도심", "seed": "도종", "wing": "명우", "field": "규칙 영역", "elder": "신혼", "soul": "도혼"}      # 돌파로 얻는 것
+ELEMENTS = {1: "도", 2: "창", 3: "검", 4: "권", 5: "장", 6: "지", 11: "화", 12: "수", 13: "뇌", 14: "풍", 15: "토", 16: "목"}      # 규칙 영역과 도혼의 속성 번호
 EXTRA = {"호요": "potmon", "호천안 기술": "godeye", "기령": "sprite"}
 
 
@@ -291,8 +296,8 @@ class Settings:
         self.d = {"options": {}, "geometry": "", "speed_on": False, "speed": 2.0, "tab": 0, "count": 1, "drop_rate": 100.0, "mod_only": {},
                   "kind": "전체", "grade": "내 경지", "quality": QUALITY[5], "extra": "호요", "npc_view": NPC_VIEWS[0],
                   "theme": "블랙", "auto_update": True, "map_speed": 6.0, "train_rate": 10, "heart_rate": 10, "view_range": 20, "bag_size": 300, "view_base": None, "far_view": 3.0, "money": "100000", "level": LEVELS[0], "relic": RELICS[1],
-                  "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "npc_learn": True, "school": "전체", "item_group": "전체", "item_sub": "전체", "item_realm": "전체", "item_grade": "전체", "break_set": "",
-                  "luck_group": "전체", "luck_grade": "전체", "sort": {}}
+                  "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "npc_learn": True, "school": "전체", "item_group": "전체", "item_sub": "전체", "item_realm": "전체", "item_grade": "전체", "break_set": "", "click_key": "Ctrl",
+                  "luck_group": "전체", "luck_grade": "전체", "sort": {}, "split": {}, "chooser": "", "guide_goal": ""}
         try:
             with open(STATE, encoding="utf-8") as f:
                 self.d.update(json.load(f))
@@ -412,6 +417,38 @@ class RowTip(Tip):
         super().hide(e)
 
 
+GOAL_NEXT = "다음 돌파"
+GUIDE_ATTRS = (("공법 자질", ("basisBlade", "basisSpear", "basisSword", "basisFist", "basisPalm", "basisFinger")),
+               ("영근 자질", ("basisFire", "basisFroze", "basisThunder", "basisWind", "basisEarth", "basisWood")),
+               ("기예", ("refineElixir", "refineWeapon", "geomancy", "symbol", "herbal", "mine")))
+
+
+class Flow(ttk.Frame):
+    """작은 칸들을 왼쪽부터 늘어놓고, 너비가 모자라면 다음 줄로 넘긴다"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.items, self.wide = [], 0
+        self.bind("<Configure>", lambda e: e.width != self.wide and self.lay(e.width))
+
+    def add(self, w):
+        self.items.append(w)
+
+    def lay(self, wide=0):
+        self.wide = wide or self.wide or self.winfo_width()
+        if self.wide < 50:      # 아직 화면에 놓이지 않았다. 놓이면 다시 불린다
+            self.wide = 0
+            return
+        x = y = high = 0
+        for w in self.items:
+            a, b = w.winfo_reqwidth(), w.winfo_reqheight()
+            if x and x + a > self.wide:
+                x, y, high = 0, y + high + 6, 0
+            w.place(x=x, y=y)
+            x, high = x + a + 6, max(high, b)
+        self.configure(height=max(y + high, 1))
+
+
 class Worker(threading.Thread):
     """게임과의 통신은 모두 이 스레드에서 처리해 화면이 멈추지 않게 한다"""
 
@@ -442,6 +479,7 @@ class Worker(threading.Thread):
         self.left = False      # 세이브에서 나갔다가 아직 다시 들어오지 않음
         self.on_fates, self.fates_at = None, 0.0     # 고른 운명의 설명을 모를 때 목록을 받아 갈 함수
         self.map_speed, self.far_view, self.tuned = 6.0, 3.0, False      # tuned: 지도 값을 바꿔 둔 상태
+        self.click_key, self.auction_at = 0x11, 0.0      # auction_at: 경매장을 다음에 볼 시각
 
     def do(self, fn, done=None):
         self.q.put((fn, done, sys._getframe(1).f_code.co_name))      # 부른 함수 이름은 진단 기록용
@@ -628,7 +666,21 @@ class Worker(threading.Thread):
             e.set_rates(*v)
             self.rates_applied = v
         self._apply(k for k in LABEL if k not in PRELOAD)
-        fast, far = (bool(self.want.get(k)) for k in TUNE)
+        if self.applied.get("clicktp"):
+            e.set_click_key(self.click_key)
+            p = e.take_click()
+            if p:
+                e.teleport(*p)
+                self.post("log", "(%d, %d) 위치로 이동했습니다." % p)
+        fast, far, sale = (bool(self.want.get(k)) for k in TUNE)
+        if sale and now >= self.auction_at:
+            self.auction_at = now + 1
+            try:
+                if e.keep_auction():
+                    self.post("log", "경매장을 열었습니다.")
+            except TrainerError as x:      # 지도를 옮기는 중 등. 다른 기능은 계속하고 잠시 뒤 다시 본다
+                self.auction_at = now + 15
+                self.note("경매장 열기를 미룸", x)
         if fast or far or self.tuned:           # 지도를 새로 열면 기본값으로 돌아가므로 계속 맞춘다
             if e.tune_map(self.map_speed if fast else None, self.far_view if far else None):
                 self.tuned = fast or far
@@ -678,13 +730,16 @@ class App:
         self.worker = Worker(self._post, lambda s, e=None: self.diary.error(s, e) if e else self.diary.write(s))
         self.items, self.lucks, self.names = [], [], {}
         self.list_font = Ruler(tkfont.Font(root=root, font=(FONT, 12)))
-        self.gtrees = []      # 등급 색을 쓰는 목록들
+        self.gtrees, self.splits = [], []      # 등급 색을 쓰는 목록들, 경계를 끌 수 있는 칸들
+        self.prof, self.prof_uid, self.minfo, self.prof_job = None, None, {}, None      # 인물의 장착·운명, 그 인물, 읽은 무예 설명 {(인물, 무예 고유 ID): 내용}
+        self.chooser = None
         self.picker = self.picker_job = None      # 선천 운명을 고르는 창
         self.data, self.grade_names, self.mods = {}, {}, None
         self.my_grade = 1
         self.martial, self.npcs, self.places, self.rows = [], [], [], {}
-        self.to, self.to_text = ("", ""), tk.StringVar(value="주인공")      # 아이템·운명·비급을 받을 사람 = 능력치 탭에서 고른 인물 (고유 ID, 이름). 비면 주인공
-        self.people, self.person, self.face_job = [], None, None      # person: 능력치 탭에서 고른 인물의 ID (주인공은 빈 글자)
+        self.martial_by, self.item_by = {}, {}      # (종류, 무예 번호) -> 행, 아이템 번호 -> 행
+        self.to, self.to_text = ("", ""), tk.StringVar(value="주인공")      # 아이템·운명·비급을 받을 사람 = 인물 탭에서 고른 인물 (고유 ID, 이름). 비면 주인공
+        self.people, self.person, self.face_job = [], None, None      # person: 인물 탭에서 고른 인물의 ID (주인공은 빈 글자)
         self.added = {}
         self.geo_job = None
         self.state = "off"            # 연결 상태
@@ -696,6 +751,7 @@ class App:
         self._build()
         self._restore_geometry()
         root.bind("<Configure>", self._on_configure)
+        root.bind_class("TCombobox", "<MouseWheel>", self._wheel)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._sync()
         b = self.st.d["view_base"]
@@ -764,12 +820,16 @@ class App:
         self.gtrees = [x for x in self.gtrees if x.winfo_exists()]
         for x in self.gtrees:
             self._grade_tags(x)
+        self._draw_profile()
+        self._fill_guide()
 
     def _repaint(self, w):
         """ttk 스타일이 닿지 않는 위젯의 색"""
         for x in w.winfo_children():
             if isinstance(x, (tk.Canvas, tk.Label, tk.Toplevel)) and not isinstance(x, ttk.Label):
                 x.configure(bg=self.col["bg"])
+            elif isinstance(x, tk.PanedWindow):
+                x.configure(bg=self.col["line"])
             elif isinstance(x, ttk.Combobox):
                 pop = self.root.tk.call("ttk::combobox::PopdownWindow", x)
                 self.root.tk.call("%s.f.l" % pop, "configure", "-background", self.col["card"], "-foreground", self.col["fg"])
@@ -810,6 +870,8 @@ class App:
         self._tab_npc()
         self._tab_etc()
         self._tab_looks()
+        self._tab_growth()
+        self._tab_guide()
         try:
             self.nb.select(int(self.st.d["tab"]))
         except (tk.TclError, ValueError, TypeError):
@@ -821,10 +883,11 @@ class App:
         self.nb.add(p, text="기능")
         self.vars, self.rates, self.tips = {}, {}, {}
         head = lambda col, t: ttk.Label(col, text=t, style="Head.TLabel").pack(anchor="w", pady=(0 if not col.winfo_children()[1:] else 16, 4))
-        cols = [ttk.Frame(p) for _ in range(len(COLUMNS) + 1)]
+        pw, panes = self._split(p, "options", len(COLUMNS) + 1, low=140)
+        pw.pack(fill="both", expand=True)
+        cols = [ttk.Frame(x) for x in panes]
         for c, col in enumerate(cols):
-            col.grid(row=0, column=c, sticky="nw", padx=(0, 14))
-            p.columnconfigure(c, weight=1)
+            col.pack(anchor="nw", padx=(10 if c else 0, 6))
         for col, groups in zip(cols, COLUMNS):
             for title, group in groups:
                 head(col, title)
@@ -853,6 +916,10 @@ class App:
                         b = ttk.Combobox(row, textvariable=self.map_speed, width=4, values=["6", "12", "20"])
                         b.pack(side="left", padx=8)
                         self.map_speed.trace_add("write", lambda *a: self._map_speed_changed())
+                    elif k == "clicktp":
+                        self.click_key = tk.StringVar(value=self.st.d["click_key"] if self.st.d["click_key"] in CLICK_KEYS else "Ctrl")
+                        self._combo(row, self.click_key, list(CLICK_KEYS), 5, lambda: (self.st.set("click_key", self.click_key.get()), self._sync()))
+                        ttk.Label(row, text="+ 클릭").pack(side="left")
                     elif k == "farview":
                         self.far_view = tk.StringVar(value="%g" % self.st.d["far_view"])
                         ttk.Combobox(row, textvariable=self.far_view, width=4, values=["2", "3", "5"]).pack(side="left", padx=(8, 4))
@@ -938,6 +1005,50 @@ class App:
         b.pack(side=side, anchor="w", padx=4, pady=(5 if side == "top" else 0, 0))
         Tip(self, b, desc)
 
+    def _split(self, parent, key, n=2, first=0, low=200):
+        """경계를 마우스로 끌어 너비를 나누는 칸들. 나눈 비율은 저장되고 창 크기가 바뀌어도 유지된다. 경계를 두 번 누르면 처음 너비로.
+        first: 첫 칸의 처음 너비(1보다 작으면 비율, 0이면 내용에 맞춤), low: 칸의 최소 너비"""
+        pw = tk.PanedWindow(parent, orient="horizontal", sashwidth=6, sashpad=0, sashrelief="flat", bd=0, bg=self.col["line"], opaqueresize=True, sashcursor="sb_h_double_arrow")
+        out = [ttk.Frame(pw) for _ in range(n)]
+        for f in out:
+            pw.add(f, minsize=low, stretch="always" if f is out[-1] else "never")      # 남는 너비를 나눠 가지면 경계가 놓은 자리에서 밀린다
+        pw.wide = 0
+
+        def lay(e=None):
+            w = pw.winfo_width()
+            if w < 50 or e and w == pw.wide:
+                return
+            pw.wide = w
+            v = self.st.d["split"].get(key) if isinstance(self.st.d["split"], dict) else None
+            if not (isinstance(v, list) and len(v) == n - 1 and all(type(x) is float and 0 < x < 1 for x in v) and v == sorted(v)):
+                need = [f.winfo_reqwidth() for f in out]
+                more = max(w - sum(need), 0) / n
+                at, v = 0, []
+                for x in need[:-1]:
+                    at += x + more
+                    v.append(first if 0 < first < 1 else first / w if first else at / w)
+            for i in range(n - 1):      # 왼쪽 경계가 오른쪽 경계에 막히지 않게 두 번 맞춘다
+                pw.sash_place(n - 2 - i, round(v[n - 2 - i] * w), 0)
+            for i in range(n - 1):
+                pw.sash_place(i, round(v[i] * w), 0)
+
+        def save(e):
+            if pw.wide:
+                self.st.set("split", dict(self.st.d["split"] if isinstance(self.st.d["split"], dict) else {}, **{key: [round(pw.sash_coord(i)[0] / pw.wide, 4) for i in range(n - 1)]}))
+
+        def reset(e):
+            if len(pw.identify(e.x, e.y) or ()) == 2:
+                self.st.set("split", {k: x for k, x in self.st.d["split"].items() if k != key})
+                lay()
+                return "break"
+        pw.bind("<Configure>", lay)
+        pw.bind("<ButtonRelease-1>", save)
+        pw.bind("<Double-Button-1>", reset)
+        pw.lay = lay
+        pw.key = key
+        self.splits.append(pw)
+        return pw, out
+
     def _scroll(self, parent):
         box = ttk.Frame(parent)
         box.pack(fill="both", expand=True)
@@ -948,23 +1059,30 @@ class App:
         cv.pack(side="left", fill="both", expand=True)
         inner = ttk.Frame(cv)
         w = cv.create_window(0, 0, window=inner, anchor="nw")
-        inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
-        cv.bind("<Configure>", lambda e: cv.itemconfigure(w, width=e.width))
-        wheel = lambda e: cv.yview_scroll(-e.delta // 120, "units")
+
+        def fit():
+            cv.configure(scrollregion=cv.bbox("all"))
+            if inner.winfo_reqheight() <= cv.winfo_height():      # 내려 둔 채로 내용이 줄거나 창이 커지면 맨 위로
+                cv.yview_moveto(0)
+        inner.bind("<Configure>", lambda e: fit())
+        cv.bind("<Configure>", lambda e: (cv.itemconfigure(w, width=e.width), fit()))
+        wheel = lambda e: inner.winfo_reqheight() > cv.winfo_height() and cv.yview_scroll(-e.delta // 120, "units")      # 다 보이면 움직이지 않는다
         box.bind("<Enter>", lambda e: cv.bind_all("<MouseWheel>", wheel))
         box.bind("<Leave>", lambda e: cv.unbind_all("<MouseWheel>"))
         return inner
 
     def _tab_attrs(self):
         p = ttk.Frame(self.nb, padding=12)
-        self.nb.add(p, text="능력치")
-        bar = ttk.Frame(p)
+        self.nb.add(p, text="인물")
+        pw, (left, side) = self._split(p, "people", first=510, low=330)
+        pw.pack(fill="both", expand=True)
+        left, side = [ttk.Frame(x) for x in (left, side)]
+        left.pack(fill="both", expand=True, padx=(0, 6))
+        side.pack(fill="both", expand=True, padx=(10, 0))
+        bar = ttk.Frame(left)
         bar.pack(fill="x", pady=(0, 8))
-        side = ttk.Frame(p, width=530)
-        side.pack(side="right", fill="y", padx=(12, 0))
-        side.pack_propagate(False)
-        self.hq, self.htree = self._table(p, bar, None, self._fill_people, (
-            ("이름", 120), ("관계", 80), ("성별", 46), ("나이", 46), ("경지", 100), ("친밀도", 60)), "people")
+        self.hq, self.htree = self._table(left, bar, None, self._fill_people, (
+            ("이름", 108), ("관계", 58), ("성별", 40), ("나이", 40), ("경지", 86), ("친밀도", 50)), "people")
         ttk.Button(bar, text="새로고침", command=self._load_npcs).pack(side="left", padx=4)
         self.people_count = ttk.Label(bar, style="Sub.TLabel")
         self.people_count.pack(side="left", padx=8)
@@ -984,14 +1102,32 @@ class App:
         ttk.Button(info, text="바꾼 값 적용", style="Go.TButton", command=self._apply_attrs).pack(anchor="w")
         ttk.Button(info, text="다시 불러오기", command=lambda: self._show_person(self.person or "")).pack(anchor="w", pady=8)
         ttk.Label(info, text="기본값입니다. 장비·운명 보너스는 별도로 더해집니다.", style="Sub.TLabel", wraplength=260).pack(anchor="w")
-        g = self._scroll(side)
-        self.attr, self.attr_old = {}, {}
-        for i, (k, n) in enumerate(ATTRS):
-            r, c = divmod(i, 2)
-            ttk.Label(g, text=n).grid(row=r, column=c * 2, sticky="e", padx=(4, 6), pady=3)
+        box = self._scroll(side)
+        self.prof_box = ttk.Frame(box)
+        self.prof_box.pack(fill="x", padx=(0, 8))
+        ttk.Label(box, text="능력치", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
+        g = ttk.Frame(box)
+        g.pack(fill="x")
+        self.attr, self.attr_old, cells = {}, {}, []
+        for k, n in ATTRS:
             v = self.attr[k] = tk.StringVar()
-            ttk.Entry(g, textvariable=v, width=12).grid(row=r, column=c * 2 + 1, sticky="w")
-            g.columnconfigure(c * 2 + 1, weight=1)
+            cells.append((ttk.Label(g, text=n), ttk.Entry(g, textvariable=v, width=11)))
+        g.pairs = 0
+
+        def lay(e):      # 넓히면 한 줄에 더 많이 놓는다
+            n = max(1, min(e.width // 235, 6))
+            if n == g.pairs:
+                return
+            for c in range(g.pairs):
+                g.columnconfigure(c * 2 + 1, weight=0)
+            g.pairs = n
+            for i, (a, b) in enumerate(cells):
+                r, c = divmod(i, n)
+                a.grid(row=r, column=c * 2, sticky="e", padx=(4, 6), pady=3)
+                b.grid(row=r, column=c * 2 + 1, sticky="w")
+                g.columnconfigure(c * 2 + 1, weight=1)
+        g.bind("<Configure>", lay)
+        self._draw_profile()
 
     def _table(self, p, bar, key, fill, cols=None, name=None):
         """검색칸(+모드만 보기)과 목록. key: 모드만 보기 저장 이름(None이면 없음), name: 정렬 저장 이름(없으면 key)"""
@@ -1061,6 +1197,26 @@ class App:
         fill()
         tree.yview_moveto(0)
 
+    @staticmethod
+    def _wheel(e):
+        """고르는 칸에 마우스를 올리고 휠을 굴리면 목록을 열지 않고 이전·다음 값으로 바꾼다. 모든 고르는 칸에 적용된다"""
+        b, down = e.widget, e.delta < 0
+        v, at = b.cget("values"), b.current()
+        if at >= 0:
+            n = at + (1 if down else -1)
+        else:      # 목록에 없는 숫자를 직접 적어 둔 칸은 그보다 크거나 작은 가장 가까운 값으로
+            try:
+                x, nums = float(b.get()), [float(y) for y in v]
+            except ValueError:
+                x, nums = 0, []
+            n = next((i for i, y in enumerate(nums) if y > x), -1) if down else max((i for i, y in enumerate(nums) if y < x), default=-1)
+            if not nums:
+                n = 0
+        if not b.instate(["disabled"]) and 0 <= n < len(v):
+            b.current(n)
+            b.event_generate("<<ComboboxSelected>>")
+        return "break"      # 화면이 함께 굴러가지 않게
+
     def _combo(self, p, var, values, width, fn=None):
         c = ttk.Combobox(p, textvariable=var, values=values, width=width, state="readonly")
         c.pack(side="left", padx=4)
@@ -1113,7 +1269,7 @@ class App:
         self.itree.bind("<<TreeviewSelect>>", lambda e: self._item_ranks())
         act = ttk.Frame(p)
         act.pack(fill="x", pady=(8, 0))
-        self.brk, self.breaks = tk.StringVar(value=self.st.d["break_set"]), {}      # breaks: 돌파 이름 -> [(아이템 행, 개수)]
+        self.brk, self.breaks, self.break_parts = tk.StringVar(value=self.st.d["break_set"]), {}, {}      # 세트 이름 -> [(아이템 행, 개수)], 세트 이름 -> [(시기, 재료)]
         ttk.Label(act, text="돌파 재료 세트").pack(side="left")
         self.break_box = self._combo(act, self.brk, [], 24, lambda: (self.st.set("break_set", self.brk.get()), self._break_info()))
         ttk.Button(act, text="세트 지급", command=self._add_break).pack(side="left", padx=8)
@@ -1222,9 +1378,11 @@ class App:
     def _tab_etc(self):
         p = ttk.Frame(self.nb, padding=12)
         self.nb.add(p, text="이동·기타")
+        pw, (left, right) = self._split(p, "etc", low=360)
+        pw.pack(fill="both", expand=True)
         # 이동
-        left = ttk.Frame(p)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 12))
+        left, right = [ttk.Frame(x) for x in (left, right)]
+        left.pack(fill="both", expand=True, padx=(0, 6))
         ttk.Label(left, text="순간이동", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
         bar = ttk.Frame(left)
         bar.pack(fill="x", pady=(0, 6))
@@ -1241,8 +1399,7 @@ class App:
         ttk.Button(xy, text="현재 위치", command=self._my_pos).pack(side="left", padx=4)
         ttk.Button(xy, text="좌표로 이동", command=self._goto_xy).pack(side="left")
         # 종문·호요
-        right = ttk.Frame(p)
-        right.pack(side="left", fill="both", expand=True)
+        right.pack(fill="both", expand=True, padx=(10, 0))
         ttk.Label(right, text="종문 자원 (소속 종문)", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
         g = ttk.Frame(right)
         g.pack(fill="x")
@@ -1443,6 +1600,7 @@ class App:
             self.worker.on_fates = self._refresh_start
         self.worker.map_speed = float(self.st.d["map_speed"])
         self.worker.far_view = float(self.st.d["far_view"])
+        self.worker.click_key = CLICK_KEYS[self.click_key.get()]
         self.worker.want = {k: v.get() for k, v in self.vars.items()}
         self.worker.speed = (self._speed_value() or self.st.d["speed"]) if self.speed_on.get() else None
 
@@ -1639,16 +1797,19 @@ class App:
         return x + 80 < vx + vw and x + w > vx + 80 and vy <= y < vy + vh - 60
 
     def _to_box(self, p):
-        """받는 사람의 이름. 능력치 탭에서 고른 인물을 따라간다"""
+        """받는 사람의 이름. 인물 탭에서 고른 인물을 따라간다"""
         ttk.Label(p, text="받는 사람").pack(side="left")
         b = ttk.Label(p, textvariable=self.to_text, style="Head.TLabel")
         b.pack(side="left", padx=(8, 16))
-        Tip(self, b, "능력치 탭에서 고른 인물에게 지급합니다. 다른 사람에게 주려면 능력치 탭에서 그 인물을 고르세요.")
+        Tip(self, b, "인물 탭에서 고른 인물에게 지급합니다. 다른 사람에게 주려면 인물 탭에서 그 인물을 고르세요.")
 
     def _set_to(self, uid, name):
         self.to = (uid, name if uid else "")
         self.to_text.set(name if uid else "%s (주인공)" % name if name else "주인공")
         self._held_changed()
+        self._growth_clear("")
+        self._growth_seen()
+        self._guide_seen()
 
     def _held_changed(self):
         """보유한 운명이 바뀌었을 때: '보유 중' 목록이면 목록째, 아니면 표시만 고친다"""
@@ -1840,6 +2001,9 @@ class App:
         self._person_head()
         self._set_to(uid, next((x[1] for x in self.people if x[0] == uid), ""))
         self._load_attrs()
+        self.prof = None
+        self._draw_profile()
+        self._load_profile()
         if self.face_job:
             self.root.after_cancel(self.face_job)
         self.face_box.configure(image=self.no_face, text="불러오는 중…")
@@ -1881,6 +2045,317 @@ class App:
             for k, v in d.items():
                 self.attr[k].set(str(v))
         self.worker.do(lambda: self.worker.eng.read_attrs(uid), done)
+
+    # ---------------- 인물의 장착·운명
+    def _load_profile(self, say=""):
+        """장착과 운명을 읽어 다시 그린다. say: 다 읽은 뒤 알릴 말"""
+        uid, e = self.person or "", self.worker.eng
+
+        def done(d):
+            if uid != (self.person or "") or not isinstance(d, dict) or "worn" not in d:
+                return
+            if d != self.prof or uid != self.prof_uid:
+                self.prof, self.prof_uid = d, uid
+                self._draw_profile()
+            if say:
+                self.say(say)
+            if self.prof_job:
+                self.root.after_cancel(self.prof_job)
+            self.prof_job = self.root.after(250, self._load_martials, uid)      # 빠르게 넘길 때 모두 읽지 않게 한다
+        self.worker.do(lambda: e.profile(uid), done)
+
+    def _load_martials(self, uid):
+        """장착한 무예의 품질과 부가 효과를 하나씩 읽는다 (게임 함수를 여러 번 불러 조금 걸린다)"""
+        self.prof_job = None
+        if uid != (self.person or "") or not self.prof:
+            return
+        x = next((x for x in self.prof["worn"] if x[3] and x[4] and (uid, x[3], x[4]) not in self.minfo), None)
+        if not x:
+            return
+        key = (uid, x[3], x[4])
+
+        def read():
+            try:
+                return self.worker.eng.martial_info(uid, x[3]) if uid == (self.person or "") else None
+            except TrainerError as err:
+                return str(err)
+
+        def done(v):
+            if v is None:
+                return
+            if len(self.minfo) > 400:
+                self.minfo.clear()
+            self.minfo[key] = v
+            if uid == (self.person or "") and self.prof:
+                w = self.prof_chips.get(x[0])
+                if w and w.winfo_exists():
+                    self._paint_martial(w, x)
+                self._load_martials(uid)
+        self.worker.do(read, done)
+
+    def _chip(self, parent, text, grade, about, menu):
+        """누르면 할 수 있는 일이 나오는 작은 칸. about: 마우스를 올렸을 때의 설명, menu: 누를 때 [(이름, 할 일)]을 돌려주는 함수"""
+        bg, fg = self._grade_col(grade)
+        w = tk.Label(parent, text=text, bg=bg, fg=fg, font=(FONT, 11), padx=8, pady=3, cursor="hand2" if menu else "")
+        w.tip, w.menu = Tip(self, w, about), menu
+        if menu:
+            w.bind("<Button-1>", lambda e: self._popup(w, e))
+            w.bind("<Button-3>", lambda e: self._popup(w, e))
+        return w
+
+    def _popup(self, w, e):
+        c = self.col
+        m = tk.Menu(self.root, tearoff=0, bg=c["card"], fg=c["fg"], activebackground=c["sel"], activeforeground="#ffffff", font=(FONT, 11), bd=1)
+        for name, fn in w.menu():
+            m.add_command(label=name, command=fn)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _martial_base(self, kind, i):
+        """무예 번호의 목록 행 (이름·설명)"""
+        return self.martial_by.get((kind, i))
+
+    def _paint_martial(self, w, x):
+        """장착 칸 하나의 이름·색·설명"""
+        part, kind, _, sole, row = x
+        if not sole or not row:
+            w.configure(text="비어 있음")
+            w.tip.text = "%s 칸이 비어 있습니다. 눌러서 장착할 수 있습니다." % part
+            return
+        r, v = self._martial_base(kind, row[1]), self.minfo.get((self.person or "", sole, row))
+        realm = self.grade_names.get(row[2], "%d단계" % row[2])
+        name = r[1] if r else "무예 %d" % row[1]
+        if type(v) is not tuple:
+            w.configure(text="%s · %s" % (name, realm))
+            w.tip.text = "%s\n%s · %s\n\n%s" % (name, part, realm, v or "자세한 내용을 읽는 중입니다…")
+            return
+        full, q, desc, more, step, exp, top = v
+        bg, fg = self._grade_col(q)
+        w.configure(text="%s · %s" % (full if kind == 4 and full else name, realm), bg=bg, fg=fg)      # 심법은 표의 이름이 '식', '공'뿐이라 게임이 붙인 이름을 쓴다
+        kind_name = r[5] if r else part
+        w.tip.text = "\n".join([full or name, " · ".join(z for z in (kind_name, realm, "품질 %d %s" % (q, GRADE_NAME[q]) if 1 <= q <= 6 else "", "숙련도 %s (%d/%d)" % (step, exp, top) if top else "") if z),
+                                "", desc.strip() or "설명이 없습니다."] + (["", "부가 효과"] + ["· " + z for z in more] if more else []))
+
+    def _draw_profile(self):
+        """장착과 운명 칸들을 다시 그린다"""
+        if not hasattr(self, "prof_box"):
+            return
+        if Tip.now:
+            Tip.now.destroy()
+            Tip.now = None
+        for x in self.prof_box.winfo_children():
+            x.destroy()
+        self.prof_chips, d = {}, self.prof
+        if not d:
+            ttk.Label(self.prof_box, text="장착과 운명은 세이브를 불러오면 여기에 나옵니다.", style="Sub.TLabel").pack(anchor="w")
+            return
+
+        def head(text, add=None):
+            f = ttk.Frame(self.prof_box)
+            f.pack(fill="x", pady=(10 if self.prof_box.winfo_children()[1:] else 0, 4))
+            ttk.Label(f, text=text, style="Head.TLabel").pack(side="left")
+            if add:
+                ttk.Button(f, text="추가", style="Small.TButton", width=5, command=add).pack(side="left", padx=10)
+            return f
+        ttk.Label(head("장착"), text="칸을 누르면 바꿀 수 있고, 마우스를 올리면 설명이 나옵니다.", style="Sub.TLabel").pack(side="left", padx=10)
+        g = ttk.Frame(self.prof_box)
+        g.pack(fill="x")
+        for c in (0, 1):
+            g.columnconfigure(c * 2 + 1, weight=1, uniform="worn")
+        for i, x in enumerate(d["worn"]):
+            r, c = divmod(i, 2)
+            ttk.Label(g, text=x[0], style="Sub.TLabel").grid(row=r, column=c * 2, sticky="e", padx=(4, 6), pady=2)
+            w = self.prof_chips[x[0]] = self._chip(g, "", 0, "", lambda x=x: self._worn_menu(x))
+            w.configure(anchor="w")
+            w.grid(row=r, column=c * 2 + 1, sticky="ew", padx=(0, 8), pady=2)
+            self._paint_martial(w, x)
+        gear = [self.item_by[i] for i in d["gear"] if i in self.item_by]
+        if gear:
+            head("장비")
+            f = Flow(self.prof_box)
+            f.pack(fill="x")
+            for r in gear:
+                f.add(self._chip(f, r[1], r[4][0] if r[4] else 0, self._about(r, r[4][0] if r[4] else 0, self._item_kind(r), self._effect(r)), None))
+            f.lay()
+        hide = getattr(self.worker.eng, "hidden", None)
+        hide = hide if isinstance(hide, set) else set()
+        more = [x for x in d["lucks"] if x[0] not in hide]
+        fate = [x for x in more if self._luck_name(x[0])[1] == "역천개명"]
+        rest = sorted((x for x in more if x not in fate), key=lambda x: (x[1] < 0, x[1]))      # 곧 끝나는 것부터
+        for title, rows, add in (("선천운명", [(i, -1, n) for n, (i, _) in enumerate(d["born"]) if i], None),
+                                 ("역천개명", [x + (None,) for x in fate], lambda: self._pick_luck("역천개명")),
+                                 ("후천운명", [x + (None,) for x in rest], lambda: self._pick_luck("후천운명"))):
+            head(title, add)
+            f = Flow(self.prof_box)
+            f.pack(fill="x")
+            for i, left, at in rows:
+                name, kind, grade, about = self._luck_name(i)
+                left_text = "%d개월" % left if left >= 0 else ""
+                w = self._chip(f, name + (" (%s)" % left_text if left_text else ""), grade, about + ("\n\n남은 기간: %s" % left_text if left_text else ""),
+                               lambda i=i, left=left, at=at, title=title: self._luck_menu(title, i, left, at))
+                f.add(w)
+            if not rows:
+                f.add(ttk.Label(f, text="없음", style="Sub.TLabel"))
+            f.lay()
+
+    def _luck_name(self, i):
+        """운명 번호의 (이름, 구분, 등급, 설명)"""
+        r = self.names.get(i)
+        if not r:
+            return "운명 %d" % i, "기타", 0, "이 운명의 설명을 찾지 못했습니다."
+        return r[1], self._luck_kind(r), self._luck_level(i), self._about(self._told(r), self._luck_level(i), self._luck_kind(r), self._terms(r))
+
+    def _edit(self, fn, msg):
+        """인물의 것을 고치고 다시 읽는다. msg: 끝난 뒤 알릴 말"""
+        to = self.to
+
+        def done(v):
+            if to[0] == (self.person or ""):
+                self._load_profile("%s%s" % (to[1] + ": " if to[0] else "", msg(v) if callable(msg) else msg))
+            self._held_changed()
+        self.worker.do(fn, done)
+
+    def _worn_menu(self, x):
+        part, kind, at, sole, _ = x
+        out = [("바꾸기…" if sole else "장착하기…", lambda: self._pick_martial(x))]
+        if sole:
+            uid, e = self.person or "", self.worker.eng
+
+            def master():
+                e.set_mastery(uid, sole)
+            out += [("숙련도 최대로", lambda: (self.minfo.clear(), self._edit(master, "%s 숙련도를 최대로 올렸습니다." % part))),
+                    ("장착 해제", lambda: self._edit(lambda: e.unequip_martial(uid, kind, at), "%s 장착을 풀었습니다. 배운 것은 그대로 남습니다." % part))]
+        return out
+
+    def _luck_menu(self, title, i, left, at):
+        uid, e, name = self.person or "", self.worker.eng, self._luck_name(i)[0]
+        out = [("바꾸기…", lambda: self._pick_luck(title, i, at))]
+        if at is not None:      # 선천운명은 칸이 정해져 있어 바꾸기만 한다
+            return out
+        if left >= 0:
+            def months():
+                n = simpledialog.askinteger("남은 기간", "%s의 남은 개월 (1~9999)" % name, parent=self.root, initialvalue=left, minvalue=1, maxvalue=9999)
+                if n:
+                    self._edit(lambda: e.set_luck_months(uid, i, n), "%s의 남은 기간을 %d개월로 바꿨습니다." % (name, n))
+            out += [("남은 기간 바꾸기…", months), ("사라지지 않게", lambda: self._edit(lambda: e.set_luck_months(uid, i, -1), "%s이(가) 사라지지 않게 했습니다." % name))]
+
+        def drop():
+            if self._sure("%s 운명을 삭제할까요?" % name):
+                self._edit(lambda: e.del_luck(i, uid), "%s 운명을 삭제했습니다." % name)
+        return out + [("삭제", drop)]
+
+    def _choose(self, title, note, rows, cols, show, grade, about, ok, many=False, tools=None):
+        """고르는 창. rows: 함수(지금 보여 줄 행들), ok: 고른 행들로 할 일, tools: 위쪽에 칸을 더 넣는 함수(틀, 다시 채우기)"""
+        if self.chooser and self.chooser.winfo_exists():
+            self.chooser.destroy()
+        w = self.chooser = tk.Toplevel(self.root, bg=self.col["bg"])
+        w.title(title)
+        w.transient(self.root)
+        w.minsize(720, 460)
+        g = self.st.d["chooser"]
+        w.geometry(g if self._on_screen(g) else "920x640+%d+%d" % (self.root.winfo_rootx() + 80, self.root.winfo_rooty() + 60))
+        p = ttk.Frame(w, padding=12)
+        p.pack(fill="both", expand=True)
+        bar = ttk.Frame(p)
+        bar.pack(fill="x", pady=(0, 8))
+        foot = ttk.Frame(p)
+        foot.pack(side="bottom", fill="x", pady=(8, 0))
+        fill = lambda: self._fill(tree, rows(), q, show, lambda r: r[3], grade, limit=0)
+        q, tree = self._table(p, bar, None, fill, cols, "choose_" + cols[0][0])
+        tree.configure(selectmode="extended" if many else "browse")
+        RowTip(self, tree, about)
+
+        def go(e=None):
+            if e and tree.identify_region(e.x, e.y) != "cell":
+                return
+            v = [self.rows[str(tree)][i] for i in tree.selection() if i in self.rows[str(tree)]]
+            if v:
+                w.destroy()
+                ok(v)
+        tree.bind("<Double-1>", go)
+        if tools:
+            tools(bar, fill)
+        ttk.Button(foot, text="취소", command=w.destroy).pack(side="right")
+        ttk.Button(foot, text="고르기", style="Go.TButton", command=go).pack(side="right", padx=8)
+        t = ttk.Label(foot, text=note, style="Sub.TLabel", justify="left")
+        t.pack(side="left", fill="x", expand=True)
+        t.bind("<Configure>", lambda e: t.configure(wraplength=max(e.width - 8, 200)))
+        w.tree, w.go, w.job = tree, go, None
+
+        def moved(e):
+            if e.widget is w:
+                if w.job:
+                    w.after_cancel(w.job)
+                w.job = w.after(300, lambda: w.state() == "normal" and self.st.set("chooser", w.geometry()))
+        w.bind("<Configure>", moved)
+        fill()
+        w.lift()
+
+    def _pick_luck(self, title, old=None, at=None):
+        """old: 바꿀 운명(없으면 추가), at: 선천운명의 칸 번호"""
+        uid, e, held = self.person or "", self.worker.eng, {i for k in ("born", "lucks") for i, _ in (self.prof or {}).get(k, [])}
+        rows = sorted((r for r in self.lucks if self._luck_kind(r) == title and r[0] not in held and r[1] != "(이름 없음)" and not r[1].startswith("role_feature")),
+                      key=lambda r: (-self._luck_level(r[0]), r[1]))
+        name = self._luck_name(old)[0] if old is not None else ""
+
+        def ok(v):
+            new = v[0]
+            if old is None:
+                self._edit(lambda: [e.add_luck(r[0], uid) for r in v], "%s 운명을 추가했습니다." % self._names_of(v))
+            elif at is not None:
+                self._edit(lambda: e.set_born_luck(uid, at, new[0]), "선천운명을 바꿨습니다: %s → %s" % (name, new[1]))
+            else:
+                self._edit(lambda: e.replace_luck(uid, old, new[0]), "%s을 바꿨습니다: %s → %s" % (title, name, new[1]))
+        self._choose("%s 추가" % title if old is None else "%s 바꾸기: %s" % (title, name),
+                     "Ctrl이나 Shift를 누른 채 누르면 여러 개를 고릅니다." if old is None else "두 번 누르거나 고르기를 누르면 바꿉니다.", lambda: rows,
+                     (("등급", 56), ("이름", 150), ("모드", 120), ("설명", 330)), lambda r: (grade_name(self._luck_level(r[0])), r[1], r[3], self._told(r)[2]), lambda r: self._luck_level(r[0]),
+                     lambda r: self._about(self._told(r), self._luck_level(r[0]), title, self._terms(r)), ok, old is None)
+
+    def _pick_martial(self, x):
+        """장착 칸 하나에 넣을 무예. 이미 배운 것과 새로 만들 것을 함께 보여 준다"""
+        part, kind, at, _, _ = x
+        uid, e = self.person or "", self.worker.eng
+        mine = []
+        for sole, row in (self.prof or {}).get("known", []):
+            if row[0] == kind:
+                r = self._martial_base(kind, row[1])
+                b = r or (row[1], "무예 %d" % row[1], "", "", (0, 0, 0, ""), part, kind)
+                mine.append((sole,) + b[1:7] + (row[2],))
+        new = [r for r in self.martial if r[6] == kind]
+        known = lambda r: type(r[0]) is str
+        realm = lambda r: self.grade_names.get(r[7], "") if known(r) else self._realms(r)
+
+        def about(r):
+            return self._about(self._told(r), 0, " · ".join(z for z in ("이미 배운 것" if known(r) else r[5], school(r), realm(r), "" if known(r) or "&" not in r[2] else self._basis(r)) if z), self._terms(r))
+
+        def ok(v):
+            r = v[0]
+            if known(r):
+                self._edit(lambda: e.equip_martial(uid, at, r[0]), "%s 칸에 %s을(를) 장착했습니다." % (part, r[1]))
+                return
+            pick, q = next((g for g, n in self.grade_names.items() if n == self.grade.get()), None), int(self.quality.get()[0])
+
+            def run():
+                lo, hi = r[4][1:3]
+                g = min(max(pick or (e.person_grade(uid) if uid else e.player_grade()), lo), hi if hi > 0 else 99)
+                e.put_martial(uid, kind, at, r[0], g, q)
+                return g
+            self._edit(run, lambda g: "%s 칸에 %s을(를) 배워 장착했습니다. (%s, 품질 %d)" % (part, r[1], self.grade_names.get(g, g), q))
+
+        def tools(bar, fill):
+            def save():
+                self.st.set("grade", self.grade.get())
+                self.st.set("quality", self.quality.get())
+                self._fill_martial()
+            ttk.Label(bar, text="새로 만들 경지").pack(side="left")
+            self._combo(bar, self.grade, self.grade_box.cget("values"), 9, save)
+            ttk.Label(bar, text="품질").pack(side="left")
+            self._combo(bar, self.quality, QUALITY, 7, save)
+        self._choose("%s 칸에 장착할 무예" % part, "새로 배우는 것은 숙련도가 최대로 들어갑니다. 원래 있던 것은 배운 것으로 남아 다시 고를 수 있습니다.", lambda: mine + new,
+                     (("구분", 66), ("이름", 140), ("계열", 50), ("경지", 100), ("모드", 100), ("설명", 220)),
+                     lambda r: ("배운 것" if known(r) else r[5], r[1], school(r), realm(r), r[3], self._told(r)[2]), None, about, ok, tools=tools)
 
     def _apply_attrs(self):
         if not self.attr_old:
@@ -2139,29 +2614,43 @@ class App:
             self.worker.do(lambda: self.worker.eng.add_item(s[0], n, *to[:1] * bool(to[0])), lambda r: self.say(self._who(to) + "%s %d개를 추가했습니다." % (s[1], n)))
 
     def _set_breaks(self):
-        """경지 표에 붙어 온 돌파 재료를 고를 수 있는 이름으로 묶는다"""
-        item, rows = {r[0]: r for r in self.items}, []
+        """경지 표에 붙어 온 돌파 재료를 경지마다 하나로 묶는다 (초기·중기·후기).
+        인도·지도·천도처럼 갈래가 있는 돌파는 갈래마다 한 세트이고, 갈래가 없는 중기·후기 재료는 모든 갈래에 들어간다"""
+        item, realms = {r[0]: r for r in self.items}, {}
         for r in sorted((r for r in self.data.get("grade", []) if len(r[4]) > 3 and r[4][3]), key=lambda r: (r[4][:2], r[0])):
             v = [(item[i], n) for i, n in r[4][3] if i in item]
             if v:
-                n = clean(r[4][2])
-                rows.append((n if n and n != r[1] else "%s %s" % (r[1], r[2]), v))      # 게임이 '결정'이라고만 적은 돌파는 '결정 초기'로
-        names = [n for n, _ in rows]
-        self.breaks = {}
-        for n, v in rows:
+                realms.setdefault(r[4][0], {}).setdefault(r[4][1], []).append((clean(r[4][2]), r[1], r[2], v))
+        rows = []      # (이름, 갈래의 재료, [(시기, 재료)])
+        for phases in realms.values():
+            forks = [k for k, x in phases.items() if len(x) > 1]
+            top = forks[0] if forks else min(phases)
+            for i, (n, realm, _, v) in enumerate(phases[top]):
+                parts = [(x[min(i, len(x) - 1)] if k == top else x[0])[2:] for k, x in sorted(phases.items())]
+                rows.append((n if n and forks else realm, v, parts))
+        names = [n for n, _, _ in rows]
+        self.breaks, self.break_parts = {}, {}
+        for n, v, parts in rows:
             if names.count(n) > 1:      # 게임이 같은 이름으로 부르는 돌파(오도)는 돌파 재료로 구분한다
                 k = item_group(v[0][0]), v[0][0][4][2]
                 same = sum(1 for x, _ in v if (item_group(x), x[4][2]) == k)
                 n = "%s (%s%s)" % (n, v[0][0][1], " 등 %d개" % same if same > 1 else "")
-            self.breaks[n] = v
+            sums = {}      # 여러 시기에 같은 재료가 들어가면 개수를 더한다
+            for _, x in parts:
+                for r, c in x:
+                    sums[r[0]] = (r, sums.get(r[0], (r, 0))[1] + c)
+            self.breaks[n], self.break_parts[n] = list(sums.values()), parts
         self.break_box.configure(values=list(self.breaks))
-        if self.brk.get() not in self.breaks:
-            self.brk.set(next(iter(self.breaks), ""))
+        old = self.brk.get()
+        if old not in self.breaks and self.breaks:      # 이전 버전이 저장한 '금단 중기'는 같은 경지의 세트로
+            self.brk.set(next((n for n in self.breaks if old and old.split()[0] in n), next(iter(self.breaks))))
+        elif not self.breaks:
+            self.brk.set("")
         self._break_info()
 
     def _break_info(self):
-        v = self.breaks.get(self.brk.get(), [])
-        self.break_info.configure(text=", ".join(r[1] + (" %d개" % n if n > 1 else "") for r, n in v))
+        self.break_info.configure(text="\n".join("%s: %s" % (t, ", ".join(r[1] + (" %d개" % n if n > 1 else "") for r, n in v))
+                                                 for t, v in self.break_parts.get(self.brk.get(), [])))
 
     def _add_break(self):
         k, to = self.brk.get(), self.to
@@ -2171,10 +2660,500 @@ class App:
             return
         self.worker.do(lambda: self.worker.eng.add_items([(r[0], n) for r, n in v], *to[:1] * bool(to[0])), lambda _: self.say(self._who(to) + "%s 돌파 재료 %d가지를 추가했습니다." % (k, len(v))))
 
+    # ---------------- 돌파 옵션
+    def _tab_growth(self):
+        p = ttk.Frame(self.nb, padding=12)
+        self.nb.add(p, text="돌파 옵션")
+        bar = ttk.Frame(p)
+        bar.pack(fill="x", pady=(0, 8))
+        ttk.Label(bar, text="고치는 사람").pack(side="left")
+        b = ttk.Label(bar, textvariable=self.to_text, style="Head.TLabel")
+        b.pack(side="left", padx=(8, 16))
+        Tip(self, b, "인물 탭에서 고른 인물의 것을 고칩니다. 다른 사람의 것을 고치려면 인물 탭에서 그 인물을 고르세요.")
+        ttk.Button(bar, text="바꾼 값 적용", style="Go.TButton", command=self._growth_apply).pack(side="left")
+        ttk.Button(bar, text="다시 불러오기", command=self._growth_load).pack(side="left", padx=8)
+        ttk.Label(bar, text="돌파로 이미 얻은 것만 고칠 수 있습니다.", style="Sub.TLabel").pack(side="left", padx=4)
+        self.grow_box = self._scroll(p)
+        pw, panes = self._split(self.grow_box, "growth", first=.5, low=340)
+        pw.pack(fill="both", expand=True)
+        self.grow_cols = [ttk.Frame(x) for x in panes]
+        for c, f in enumerate(self.grow_cols):
+            f.pack(fill="x", anchor="n", padx=(10 if c else 0, 8))
+
+        def tall(e=None):      # 나누는 칸은 내용이 줄어도 스스로 낮아지지 않는다
+            pw.configure(height=max(f.winfo_reqheight() if f.winfo_manager() else 1 for f in self.grow_cols))
+        for f in self.grow_cols:
+            for ev in ("<Configure>", "<Map>", "<Unmap>"):
+                f.bind(ev, tall)
+        self.grow_frames, self.grow, self.grow_old, self.grow_uid, self.grow_info = {}, {}, {}, None, {}
+        self._growth_clear("세이브를 불러오면 여기에 나옵니다.")
+
+    # ---------------- 육성: 자질을 올리는 아이템과 돌파 재료를 구할 수 있는 곳
+    def _tab_guide(self):
+        p = ttk.Frame(self.nb, padding=12)
+        self.nb.add(p, text="육성")
+        bar = ttk.Frame(p)
+        bar.pack(fill="x", pady=(0, 8))
+        ttk.Label(bar, text="육성하는 사람").pack(side="left")
+        b = ttk.Label(bar, textvariable=self.to_text, style="Head.TLabel")
+        b.pack(side="left", padx=(8, 6))
+        Tip(self, b, "인물 탭에서 고른 인물의 자질, 경지, 가방을 봅니다. 순간이동은 언제나 주인공이 합니다.")
+        self.guide_realm = ttk.Label(bar, style="Sub.TLabel")
+        self.guide_realm.pack(side="left", padx=(0, 16))
+        ttk.Label(bar, text="목표 돌파").pack(side="left")
+        self.guide_goal, self.guide_goals = tk.StringVar(value=GOAL_NEXT), {}
+        self.guide_box = self._combo(bar, self.guide_goal, [GOAL_NEXT], 30, self._guide_pick)
+        ttk.Button(bar, text="새로고침", command=self._guide_load).pack(side="left", padx=4)
+        pw, (left, right) = self._split(p, "guide", first=.45, low=340)
+        pw.pack(fill="both", expand=True)
+        left, right = [ttk.Frame(x) for x in (left, right)]
+        left.pack(fill="both", expand=True, padx=(0, 6))
+        right.pack(fill="both", expand=True, padx=(10, 0))
+        top = ttk.Label(left, text="자질을 누르면 지금 쓸 수 있는 아이템만 나옵니다. 흐린 자질은 지금 쓸 것이 없습니다.", style="Sub.TLabel", justify="left")
+        top.pack(fill="x")
+        top.bind("<Configure>", lambda e: top.configure(wraplength=max(e.width - 4, 200)))
+        self.guide_attrs, names = {}, dict(ATTRS)
+        for title, keys in GUIDE_ATTRS:
+            ttk.Label(left, text=title, style="Head.TLabel").pack(anchor="w", pady=(4, 2))
+            f = Flow(left)
+            f.pack(fill="x")
+            for k in keys:
+                w = tk.Label(f, text=names[k], bg=self.col["card"], fg=self.col["fg"], font=(FONT, 11), padx=8, pady=3, cursor="hand2")
+                w.bind("<Button-1>", lambda e, k=k: self._guide_attr(k))
+                f.add(w)
+                self.guide_attrs[k] = w
+        ttk.Label(left, text="만들기", style="Head.TLabel").pack(anchor="w", pady=(4, 2))
+        f, self.guide_makes = Flow(left), {}
+        f.pack(fill="x")
+        for k, n, tip in (("@shape", "법보", "법보의 재료를 구할 곳과 만드는 곳, 만드는 방법을 보여 줍니다."), ("@pill", "단약", "지금 경지에 쓸 수 있는 단약의 단방·단로·약재를 구할 곳과 만드는 방법을 보여 줍니다.")):
+            w = tk.Label(f, text=n, bg=self.col["card"], fg=self.col["fg"], font=(FONT, 11), padx=8, pady=3, cursor="hand2")
+            w.bind("<Button-1>", lambda e, k=k: self._guide_attr(k))
+            Tip(self, w, tip)
+            f.add(w)
+            self.guide_makes[k] = w
+        head = ttk.Frame(left)
+        head.pack(fill="x", pady=(10, 2))
+        self.guide_title = ttk.Label(head, text="돌파 재료", style="Head.TLabel")
+        self.guide_title.pack(side="left")
+        self.guide_back = ttk.Button(head, text="돌파 재료 보기", style="Small.TButton", command=lambda: self._guide_attr(None))
+        bar = ttk.Frame(left)
+        bar.pack(fill="x", pady=(0, 6))
+        self.gq, self.gtree = self._table(left, bar, None, self._fill_guide, (("재료", 130), ("필요", 150), ("보유", 40)), "guide")
+        self.gtree.bind("<<TreeviewSelect>>", lambda e: self._guide_show())
+        RowTip(self, self.gtree, lambda r: self._about(self._told(r[0]), more=self._terms(r[0])))
+        self.guide_name = ttk.Label(right, text="구할 수 있는 곳", style="Head.TLabel")
+        self.guide_name.pack(anchor="w")
+        self.guide_note = ttk.Label(right, style="Sub.TLabel", justify="left")
+        self.guide_note.pack(fill="x", pady=(2, 6))
+        self.guide_note.bind("<Configure>", lambda e: self.guide_note.configure(wraplength=max(e.width - 4, 200)))
+        bar = ttk.Frame(right)
+        bar.pack(fill="x", pady=(0, 6))
+        self.sq, self.stree = self._table(right, bar, None, self._fill_spots, (("장소", 100), ("할 일", 150), ("지역", 60), ("좌표", 60), ("거리", 40)), "spots")
+        ttk.Button(bar, text="순간이동", style="Go.TButton", command=self._guide_go).pack(side="left")
+        self.stree.bind("<Double-1>", lambda e: self._guide_go())
+        self.world, self.guide_attr, self.guide_item, self.guide_job, self.guide_why = None, None, None, 0, ""
+
+    def _guide_clear(self):
+        """세이브에서 나가면 비운다"""
+        self.world, self.guide_item = None, None
+        self.guide_realm.configure(text="")
+        self._fill_guide()
+        self._guide_show()
+
+    def _guide_seen(self):
+        """탭이 보일 때마다 다시 읽는다. 가게 재고와 대요수의 위치는 달마다 바뀐다"""
+        if hasattr(self, "world") and self.data and self.nb.tab("current", "text") == "육성":
+            self._guide_load()
+
+    def _guide_load(self):
+        uid, e = self.to[0], self.worker.eng
+        self.guide_job += 1
+        job = self.guide_job
+
+        def done(w):
+            if job != self.guide_job or uid != self.to[0]:
+                return
+            self.world = w
+            self.guide_realm.configure(text=w["realm"])
+            names = dict(ATTRS)
+            for k, x in self.guide_attrs.items():
+                x.configure(text="%s %s" % (names[k], w["attrs"].get(k, "")))
+                x.master.after_idle(x.master.lay)
+            self._set_goals()
+            self._fill_guide()
+        self.worker.do(lambda: e.guide_world(uid), done)
+
+    def _set_goals(self):
+        """고를 수 있는 돌파: 지금 경지보다 뒤의 것. 같은 이름(오도)은 첫 재료로 구분한다"""
+        needs = [x for x in getattr(self.worker.eng, "guide", {}).get("needs", []) if x[0] > tuple(self.world["at"])]
+        same, self.guide_goals = [x[1] for x in needs], {}
+        for x in needs:
+            n = x[1]
+            if same.count(n) > 1:
+                k, fam = x[2][0]
+                n = "%s (%s%s)" % (n, self._guide_item_name(fam[0]), " 등 %d개" % k if k > 1 else "")
+            self.guide_goals[n] = x
+        self.guide_box.configure(values=[GOAL_NEXT] + list(self.guide_goals))
+        old = self.st.d["guide_goal"]
+        self.guide_goal.set(old if old in self.guide_goals else GOAL_NEXT)
+
+    def _guide_pick(self):
+        self.st.set("guide_goal", self.guide_goal.get())
+        self.guide_attr = None
+        self._fill_guide()
+
+    def _guide_attr(self, k):
+        """k: 고른 자질. None이면 돌파 재료로 돌아간다"""
+        self.guide_attr = k
+        self._fill_guide()
+
+    def _guide_ups(self, k):
+        """자질 k를 올리는 아이템: (지금 쓸 수 있는 [(행, 오르는 수치)], 경지가 모자라 못 쓰는 [행])"""
+        if getattr(self, "guide_up_of", None) is not self.items:      # 모든 아이템을 훑으므로 목록이 바뀔 때만
+            self.guide_up_of, self.guide_up, names = self.items, {}, dict(ATTRS)
+            for (_, keys), more in zip(GUIDE_ATTRS, ("모든 공법(?: 자질)?", "모든 영근(?: 자질)?", "모든 기예(?: 자질)?")):
+                for a in keys:
+                    self.guide_up[a] = re.compile(r"(?:^|, )(?:%s(?: 자질)?|%s) \+(\d+)" % (re.escape(names[a]), more)), []
+            for r in self.items:
+                s = self._effect(r) or ""
+                for up, out in self.guide_up.values() if "+" in s else ():
+                    g = up.search(s)
+                    if g:
+                        out.append((r, int(g[1])))
+        ok, late, g = [], [], getattr(self.worker.eng, "guide", {})
+        for r, n in self.guide_up[k][1] if self.world and g else ():
+            why = guide_block(r[0], g, self.world, r[4][3] if len(r[4]) > 3 else 0, self.vars["pill"].get())
+            if why == "grade":
+                late.append(r)
+            elif not why:
+                ok.append((r, n))
+        return ok, late
+
+    def _guide_made(self, kind):
+        """만들 수 있는 것의 줄. 지금 경지에 맞는 것, 재료가 모인 것부터"""
+        g, w, rows = getattr(self.worker.eng, "guide", {}), self.world, []
+        at = w["at"][0] if w else 0
+        realm = lambda r: r[4][3] if len(r[4]) > 3 else 0
+        word = lambda n: self.grade_names.get(n, "%d단계" % n) if n else "경지 무관"
+        if kind == "@shape":
+            for i in g.get("craft", {}) if w else ():
+                r = self.item_by.get(i)
+                if r:
+                    ready = craft_ready(i, g, w)
+                    rows.append(((realm(r) > at, -realm(r) if realm(r) <= at else realm(r), not ready), (r, word(realm(r)) + (", 재료 준비됨" if ready else ""), w["bag"].get(i, 0), [i])))
+        else:
+            made = {}
+            for i, rid in g.get("recipe", {}).items() if w else ():
+                r = self.item_by.get(i)
+                if r and rid in g.get("brew", {}) and not guide_block(i, g, w, realm(r), self.vars["pill"].get()):
+                    made.setdefault(rid, []).append(r)
+            for rid, rs in made.items():
+                rs.sort(key=lambda r: -r[4][0])
+                ready = all(w["bag"].get(h, 0) >= n for h, n in g["brew"][rid][1])
+                lv = max(g["use"].get(rs[0][0], ("", 0, 0))[2], realm(rs[0]))
+                rows.append(((not ready, -lv, rs[0][0]), (rs[0], word(lv) + (", 약재 준비됨" if ready else ""), sum(w["bag"].get(r[0], 0) for r in rs), [r[0] for r in rs])))
+        return [r for _, r in sorted(rows, key=lambda x: x[0])]
+
+    def _guide_item_name(self, ids):
+        r = self.item_by.get(ids[0])
+        return re.sub(r"^\d품 ", "", r[1]) if r and len(ids) > 1 else r[1] if r else "?"
+
+    def _fill_guide(self):
+        """왼쪽 목록. 줄: (아이템 행, 필요 글, 보유 수, 등급별 아이템 ID)"""
+        if not hasattr(self, "guide_goals"):
+            return
+        c, rows, w = self.col, [], self.world
+        for k, x in self.guide_attrs.items():
+            x.configure(bg=c["sel"] if k == self.guide_attr else c["card"], fg="#ffffff" if k == self.guide_attr else c["fg"] if w and self._guide_ups(k)[0] else c["sub"])
+        for k, x in self.guide_makes.items():
+            x.configure(bg=c["sel"] if k == self.guide_attr else c["card"], fg="#ffffff" if k == self.guide_attr else c["fg"] if w else c["sub"])
+        self.guide_back.pack_forget()
+        if self.guide_attr in self.guide_makes:
+            self.guide_title.configure(text="만들 수 있는 법보" if self.guide_attr == "@shape" else "지금 경지에 쓸 수 있는 단약")
+            self.guide_back.pack(side="left", padx=8)
+            rows = self._guide_made(self.guide_attr)
+            self.guide_why = "만들 수 있는 것이 없습니다."
+        elif self.guide_attr:
+            name = dict(ATTRS)[self.guide_attr]
+            now, g = w["attrs"].get(self.guide_attr, 0) if w else 0, getattr(self.worker.eng, "guide", {})
+            self.guide_title.configure(text="%s %s: 지금 쓸 수 있는 아이템" % (name, now))
+            self.guide_back.pack(side="left", padx=8)
+            ok, late = self._guide_ups(self.guide_attr)
+            # 가진 것, 지금 구할 수 있는 것, 많이 올려 주는 것 순서
+            for r, n in sorted(ok, key=lambda x: (not w["bag"].get(x[0][0]), not guide_ready(guide_spots(x[0][0], g, w)), -x[1])):
+                cap = g.get("use", {}).get(r[0], ("", 0))
+                rows.append((r, "+%d%s" % (n, " (%d 미만일 때)" % cap[1] if cap[0] else ""), w["bag"].get(r[0], 0), [r[0]]))
+            low = min((g["use"].get(r[0], ("", 0, r[4][3]))[2] for r in late), default=0)
+            self.guide_why = "지금 %s %s에 쓸 수 있는 아이템이 없습니다." % (name, now) + (
+                " %s부터 쓸 수 있습니다: %s" % (self.grade_names.get(low, "%d단계" % low), ", ".join(r[1] for r in late if g["use"].get(r[0], ("", 0, r[4][3]))[2] == low)) if late else "")
+        else:
+            goal = self.guide_goals.get(self.guide_goal.get()) or next(iter(self.guide_goals.values()), None) if w else None
+            self.guide_title.configure(text="돌파 재료" + (": " + next(n for n, x in self.guide_goals.items() if x is goal) if goal else ""))
+            for n, fams in goal[2] if goal else ():
+                got = {ids[0]: sum(w["bag"].get(i, 0) for i in ids) for ids in fams}
+                done = {i for i, x in got.items() if x >= BREAK_COUNT.get(i, 1)}
+                left = n - len(done)      # 이 묶음에서 더 구해야 하는 가짓수
+                for ids in fams:
+                    r = self.item_by.get(ids[0])
+                    if not r or left <= 0 and ids[0] not in done:      # 이미 채운 묶음의 나머지는 필요 없다
+                        continue
+                    many = BREAK_COUNT.get(ids[0], 1)
+                    text = "준비됨" if ids[0] in done else "%d개" % many if len(fams) == 1 or many > 1 else "%d가지 중 %d가지" % (len(fams) - len(done), left)
+                    if len([x for x in ids if x in self.item_by]) > 1 and ids[0] not in done:
+                        text += " (등급 무관)"
+                    rows.append((r, text, got[ids[0]], ids))
+            rows.sort(key=lambda r: r[1] == "준비됨")
+            if rows and all(r[1] == "준비됨" for r in rows):
+                self.guide_title.configure(text=self.guide_title.cget("text") + " (모두 준비됨)")
+        self.gtree.titles[0] = {"@shape": "법보", "@pill": "단약"}.get(self.guide_attr, "아이템" if self.guide_attr else "재료")
+        self.gtree.titles[1] = "경지" if self.guide_attr in self.guide_makes else "오르는 수치" if self.guide_attr else "필요"
+        old = self.guide_item and self.guide_item[0][0]
+        self._fill(self.gtree, rows, self.gq, lambda r: (self._guide_item_name(r[3]), r[1], r[2]), lambda r: "", lambda r: r[0][4][0] if r[0][4] else 0, "0", limit=0)
+        keep = self.rows[str(self.gtree)]
+        it = next((i for i, r in keep.items() if r[0][0] == old), None) or next(iter(keep), None)
+        if it:
+            self.gtree.selection_set(it)      # 고르면 오른쪽이 따라 바뀐다
+        else:
+            self.guide_item = None
+            self._guide_show()
+
+    def _guide_show(self):
+        """오른쪽: 고른 재료를 구할 수 있는 곳"""
+        s = self.gtree.selection()
+        self.guide_item = self.rows.get(str(self.gtree), {}).get(s[0]) if s else None
+        g, r, w, self.spots = getattr(self.worker.eng, "guide", {}), self.guide_item, self.world, []
+        if not r or not w or not g:
+            self.guide_name.configure(text="구할 수 있는 곳")
+            self.guide_note.configure(text=(self.guide_why if self.guide_attr else "") if w else "세이브를 불러오면 여기에 나옵니다.")
+            return self._fill_spots()
+        seen = set()
+        for i in r[3]:      # 등급이 달라도 같은 재료라 한꺼번에 보여 준다
+            for x in guide_spots(i, g, w):
+                if x not in seen:
+                    seen.add(x)
+                    self.spots.append(x)
+        text = guide_text(r[3][0], g)
+        text = re.sub(r"\{#(areaName|building1001Name)(\d+)\}", lambda m: g["area" if m[1] == "areaName" else "ground"].get(int(m[2]), "?"), text)
+        text = " ".join(re.sub(r"</?[A-Za-z]\w*>", "", re.sub(r"</root\d>", "\n", text)).split("\n")).strip()
+        made = craft_text(r[3][0], g, w) or brew_text(r[3][0], g, w)
+        text = made or text
+        if r[1] == "준비됨":
+            text = "이미 가지고 있어 더 구하지 않아도 됩니다." + ("\n" + text if text else "")
+        if not self.spots and r[3][0] not in STEPS and r[3][0] not in HINTS:
+            text = (text + "\n" if text else "") + ("지금 지도에서는 구할 곳을 찾지 못했습니다. 달이 바뀌거나 그 지역이 열린 뒤에 새로고침해 보세요." if text else "게임에 출처 안내가 없고, 지금 파는 가게도 없습니다.")
+        self.guide_name.configure(text="%s %s" % (self._guide_item_name(r[3]), "만드는 방법" if made else "구할 수 있는 곳"))
+        self.guide_note.configure(text=text or "지금 재고가 있는 가게입니다.")
+        self._fill_spots()
+
+    def _fill_spots(self):
+        w, g = self.world, getattr(self.worker.eng, "guide", {})
+        me = w["me"] if w else (0, 0)
+        self._fill(self.stree, getattr(self, "spots", []), self.sq, lambda r: (r[0], r[1], g["area"].get(r[2], ""), "%d, %d" % r[3:5], max(abs(r[3] - me[0]), abs(r[4] - me[1]))), lambda r: "", limit=0)
+        its = self.stree.get_children()
+        if its:
+            self.stree.selection_set(its[0])
+
+    def _guide_go(self):
+        r, e = self._selected(self.stree), self.worker.eng
+        if not r:
+            return
+
+        def run():
+            at = e.event_point(r[5]) if r[5] else r[3:5]      # 대요수는 그사이 움직였을 수 있다
+            return tuple(at), tuple(e.teleport_near(*at))
+
+        def done(v):
+            want, at = v
+            self.say("%s (%d, %d) 위치로 이동했습니다." % ((r[0],) + at) if want == at else
+                     "%s (%d, %d)은 게임이 막아 둔 칸이라 가장 가까운 (%d, %d)로 이동했습니다." % ((r[0],) + want + at))
+            if self.world:
+                self.world["me"] = tuple(at)
+                self._guide_show()
+        self.worker.do(run, done)
+
+    def _growth_clear(self, text):
+        """grow: 화면에서 고른 값 {항목: [숫자들]}, grow_old: 게임의 값, grow_uid: 읽은 인물 (None이면 아직 읽지 않음)"""
+        if not hasattr(self, "grow_cols"):
+            return
+        self.grow, self.grow_old, self.grow_uid = {}, {}, None
+        for f in self.grow_frames.values():
+            f.destroy()
+        self.grow_frames = {}
+        if text:
+            f = self.grow_frames["none"] = ttk.Label(self.grow_cols[0], text=text, style="Sub.TLabel")
+            f.pack(anchor="w")
+
+    def _growth_seen(self):
+        """이 탭이 보이는데 아직 읽지 않았으면 읽는다. 고르던 값은 지우지 않는다"""
+        if hasattr(self, "grow_cols") and self.nb.tab("current", "text") == "돌파 옵션" and self.grow_uid is None and self.data:
+            self._growth_load()
+
+    def _growth_load(self, say=""):
+        uid, e = self.to[0], self.worker.eng
+
+        def done(g):
+            if uid == self.to[0]:
+                self._growth_show(uid, g)
+                if say:
+                    self.say(say)
+        self.worker.do(lambda: e.growth(uid), done)
+
+    def _growth_show(self, uid, g):
+        self._growth_clear("")
+        self.grow_uid, self.grow_info = uid, g
+        v = {}
+        for k in ("heart", "seed", "field"):
+            if g[k]:
+                v[k] = list(g[k])
+        if g["elder"]:
+            i, exp = g["elder"]
+            v["elder"] = [i, max((r[4][1] for r in self.data.get("elderlv", []) if r[4][0] == i and r[4][3] <= exp), default=1)]
+        if g["wing"]:
+            w, eff, pre, ups = g["wing"]
+            v["wing"] = [w] + eff + pre + [ups.count(x) for x in pre]
+        for n, (sole, types) in enumerate(g["soul"]):
+            v["soul", sole] = list(types)
+        self.grow, self.grow_old = v, {k: list(x) for k, x in v.items()}
+        souls = [k for k in v if type(k) is tuple]
+        for col, keys in zip(self.grow_cols, (["heart", "seed", "elder"] + (souls or ["soul"]), ["wing", "field"])):
+            for k in keys:
+                f = self.grow_frames[k] = ttk.Frame(col)
+                f.pack(fill="x", pady=(0, 18))
+                self._growth_draw(k)
+
+    def _growth_rows(self, k):
+        """항목의 고를 칸들: [(칸 이름, 값의 자리, [(값, 이름, 설명)])]"""
+        d, v, tell = self.data, self.grow[k], lambda s: clean(self.worker.eng.values.text(s, self.grow_info.get("grade", 1), 0))
+        rows = lambda t: [(r[0], r[1], tell(r[2])) for r in d.get(t, [])]
+        types = [(t, n, "") for t, n in ELEMENTS.items()]
+        if type(k) is tuple:
+            return [(n, i, types) for i, n in enumerate(("주속성", "부속성 1", "부속성 2"))]
+        if k == "seed":
+            return [("종류", 0, rows("doseed"))]
+        if k == "heart":
+            by = {r[4][:2]: r[4] for r in d.get("heartfx", [])}
+            name = lambda i: self.names[i][1] if i in self.names else ""
+            gain = lambda c, n: tell(self.names[by[c, n][2]][2]).replace("\n", ", ") if (c, n) in by and by[c, n][2] in self.names else ""
+            kinds = []
+            for r in d.get("heart", []):
+                top = gain(r[0], 3)      # 도심응결일 때만 나오는 그 종류의 고유 효과
+                if top or r[0] == v[0]:      # 효과도 이름도 없는 '미지'는 고르지 않게
+                    own = r[4][-1] if r[4] and type(r[4][-1]) is tuple else ()
+                    kinds.append((r[0], r[1], "\n".join(["고유 효과(도심응결일 때): " + (top or "없음")] + ["전용 역천개명: %s - %s" % (name(i), tell(self.names[i][2])) for i in own if i in self.names] + [tell(r[2])])))
+            # 효과는 쌓인다: 도심응결은 출생·승화의 효과도, 도심쇠락은 동요의 효과도 함께 받는다
+            total = lambda n: " / ".join(x for x in (gain(v[0], k) for k in (range(1, n + 1) if n > 0 else range(-1, n - 1, -1))) if x)
+            return [("종류", 0, kinds), ("상태", 1, [(n, name(by[c, n][3]) or "%+d단계" % n, total(n)) for c, n in sorted(by, key=lambda x: -x[1]) if c == v[0] and (n > -3 or n == v[1])])]      # -3은 도심소멸
+        if k == "elder":
+            lv = sorted(r[4] for r in d.get("elderlv", []) if r[4][0] == v[0] and (r[4][2] <= self.grow_info.get("grade", 1) or r[4][1] == v[1]))
+            return [("종류", 0, rows("elder")), ("단계", 1, [(x[1], "%d단계" % x[1], "") for x in lv])]
+        if k == "field":
+            return [(n, i, types) for i, n in enumerate(x + y for x in ("첫째 ", "둘째 ", "셋째 ") for y in ("주속성", "부속성 1", "부속성 2"))]
+        _, eff, pre, _ = self.grow_info["wing"]
+        ne, np = len(eff), len(pre)
+        fix = {}
+        for r in d.get("wingfix", []):
+            fix.setdefault(r[4][0], []).append((r[0], r[1], tell(r[2])))
+        names = [(i, n if n not in (NONAME, "0", "") else t, t if n not in (NONAME, "0", "") else "") for i, n, t in rows("wingeff")]      # 게임이 이름을 붙이지 않은 효과는 설명으로 고른다
+        out = [("종류", 0, [x for x in rows("wing") if x[0] == v[0] or np and len(fix.get(x[0], ())) >= np])]
+        out += [("효과 %d" % (i + 1), 1 + i, names) for i in range(ne)]
+        for i in range(np):
+            out.append(("접두 %d" % (i + 1), 1 + ne + i, fix.get(v[0], [])))
+            out.append(("강화", 1 + ne + np + i, [(n, "%d번" % n, "") for n in range(3)]))
+        return out
+
+    def _growth_draw(self, k):
+        f = self.grow_frames[k]
+        for x in f.winfo_children():
+            x.destroy()
+        title = GROWTH["soul" if type(k) is tuple else k]
+        ttk.Label(f, text=title, style="Head.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
+        f.columnconfigure(2, weight=1)
+        if k not in self.grow:
+            ttk.Label(f, text="가방에 도혼이 없습니다." if k == "soul" else "아직 얻지 않았습니다.", style="Sub.TLabel").grid(row=1, column=0, columnspan=3, sticky="w")
+            return
+        v = self.grow[k]
+        for n, (label, i, ch) in enumerate(self._growth_rows(k), 1):
+            if v[i] not in [x[0] for x in ch]:      # 표에 없는 값도 그대로 보여 준다
+                ch = [(v[i], "알 수 없음 (%d)" % v[i], "")] + ch
+            at = [x[0] for x in ch].index(v[i])
+            ttk.Label(f, text=label).grid(row=n, column=0, sticky="ne", padx=(4, 6), pady=4)
+            b = ttk.Combobox(f, values=[x[1] for x in ch], state="readonly", width=16)
+            b.current(at)
+            b.grid(row=n, column=1, sticky="nw", pady=2)
+            t = ttk.Label(f, text=ch[at][2], style="Sub.TLabel", justify="left")
+            t.grid(row=n, column=2, sticky="new", padx=(8, 4), pady=4)
+            t.bind("<Configure>", lambda e, t=t: t.configure(wraplength=max(e.width - 8, 120)))
+            b.bind("<<ComboboxSelected>>", lambda e, b=b, i=i, ch=ch: self._growth_pick(k, i, ch[b.current()][0]))
+        if k == "field":
+            by = {r[4]: r[2] for r in self.data.get("field", [])}
+            main = v[0::3]
+            text = ["%s %d개: %s" % (ELEMENTS.get(t, "?"), main.count(t), clean(self.worker.eng.values.text(by.get((t, main.count(t)), ""), self.grow_info.get("grade", 1), 0))) for t in dict.fromkeys(main)]
+            t = ttk.Label(f, text="주속성 효과\n" + "\n".join(text), style="Sub.TLabel", justify="left")
+            t.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+            t.bind("<Configure>", lambda e: t.configure(wraplength=max(e.width - 8, 200)))
+
+    def _growth_pick(self, k, i, x):
+        v = self.grow[k]
+        old, v[i] = v[i], x
+        if k == "wing":
+            _, eff, pre, _ = self.grow_info["wing"]
+            a, n = 1 + len(eff), len(pre)
+            if i == 0 and x != old:      # 접두는 명우마다 다르므로 새 명우의 것으로 채운다
+                was = self.grow_old[k]
+                new = was[a:a + n] if x == was[0] else [r[0] for r in self.data.get("wingfix", []) if r[4][0] == x][:n]
+                v[a:a + n] = new
+            elif a <= i < a + n:      # 이미 고른 접두를 고르면 두 자리를 맞바꾼다
+                for j in range(a, a + n):
+                    if j != i and v[j] == x:
+                        v[j] = old
+        self.root.after_idle(lambda: k in self.grow_frames and k in self.grow and self._growth_draw(k))
+
+    def _growth_apply(self):
+        ch = {k: list(v) for k, v in self.grow.items() if v != self.grow_old.get(k)}
+        if self.grow_uid is None or not ch:
+            self.say("바뀐 값이 없습니다." if self.grow_uid is not None else "먼저 세이브를 불러와 주세요.")
+            return
+        uid, to, e, info = self.grow_uid, self.to, self.worker.eng, self.grow_info
+
+        def one(k, v):
+            if type(k) is tuple:
+                e.set_soul(uid, k[1], v)
+            elif k == "wing":
+                a, n = 1 + len(info["wing"][1]), len(info["wing"][2])
+                pre = v[a:a + n]
+                e.set_wing(uid, v[0], v[1:a], pre, [p for p, c in zip(pre, v[a + n:]) for _ in range(c)])
+            elif k == "field":
+                e.set_field(uid, v)
+            else:
+                getattr(e, "set_" + k)(uid, *v)
+
+        def run():
+            ok, bad = [], []
+            for k, v in ch.items():
+                name = GROWTH["soul" if type(k) is tuple else k]
+                try:
+                    one(k, v)
+                    ok.append(name)
+                except TrainerError as x:
+                    bad.append("· %s: %s" % (name, x))
+            return ok, bad
+
+        def done(r):
+            ok, bad = r
+            if uid == self.to[0]:
+                self._growth_load("%s%s 옵션을 바꿨습니다." % (self._who(to), ", ".join(dict.fromkeys(ok))) if ok else "")
+            if bad:
+                messagebox.showwarning("돌파 옵션", "바꾸지 못한 것이 있습니다.\n\n" + "\n".join(bad), parent=self.root)
+        self.worker.do(run, done)
+
     def _tab_changed(self, _):
         self.st.set("tab", self.nb.index("current"))
         if self.nb.tab("current", "text") == "운명":      # 게임에서 새로 얻은 운명도 보이게
             self._load_held()
+        if self.nb.tab("current", "text") == "인물" and self.data and self.person is not None:      # 게임이나 다른 탭에서 바뀐 장착·운명
+            self._load_profile()
+        self._growth_seen()
+        self._guide_seen()
 
     def _held_mark(self, i):
         return "보유 중" if i in self.held else ""
@@ -2244,7 +3223,7 @@ class App:
 
     def _swap_fate(self):
         if self.to[0]:
-            self.say("역천개명 교체는 주인공만 할 수 있습니다. 능력치 탭에서 주인공을 골라 주세요.")
+            self.say("역천개명 교체는 주인공만 할 수 있습니다. 인물 탭에서 주인공을 골라 주세요.")
             return
         if len(self.ltree.selection()) > 1:
             self.say("교체할 역천개명은 하나만 골라 주세요.")
@@ -2318,6 +3297,7 @@ class App:
                 self._person_head()
                 if not self._changed_attrs():      # 고치던 값이 있으면 그대로 둔다
                     self._load_attrs()
+                self._load_profile()
             self.say("NPC %d명을 읽었습니다." % len(self.npcs))
         self.worker.do(self.worker.eng.people, done)
 
@@ -2477,6 +3457,8 @@ class App:
                     k = ("심법(%s)" % self.slots[r[4][0]], mt)
                 if k and r[1] != "(이름 없음)":
                     self.martial.append(r + k)
+        self.martial_by, self.item_by = {(r[6], r[0]): r for r in self.martial}, {r[0]: r for r in self.items}
+        self.minfo = {}
         realms = [n for _, n in sorted(self.grade_names.items())]
         self.grade_box.configure(values=["내 경지"] + realms)
         self.realm_box.configure(values=["전체"] + realms + ["없음"])
@@ -2519,6 +3501,7 @@ class App:
                     for x in self.attr.values():
                         x.set("")
                     self._set_to("", "")
+                    self._guide_clear()
                 elif k == "enter":      # 다른 세이브일 수 있으므로 인물과 장소를 새로 읽는다
                     self._load_npcs()
                     self._load_places()

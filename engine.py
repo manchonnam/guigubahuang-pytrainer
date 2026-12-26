@@ -383,6 +383,7 @@ OFF_DROP = 0x68        # 드랍 확률 기준값 (만분율)
 OFF_ROLL = 0x70        # 드랍: rsp(8) + 원래 난수(4) + 바꾼 난수(4)
 OFF_LOCKS = 0x80       # 추가로 고정한 선천운명 ID 16개 (첫 번째 고정은 게임의 lockLuckID가 갖는다)
 OFF_RATES = 0xC0       # 수련 배수, 도심 배수, 탐색 범위, 가방 칸 (각 4바이트)
+OFF_CLICK = 0xD0       # 클릭 순간이동: 함께 누를 키, 누른 횟수, 누른 칸 x·y (각 4바이트)
 OFF_CODE = 0x100
 OFF_HOOKS = 0x800
 OFF_CALLS = 0x3000     # 메인 스레드용 호출 목록
@@ -394,7 +395,7 @@ CALL_SIZE = 48         # fn, a, b, c, d, out
 FLAGS = ["floorfix", "god", "onehit", "mp", "sp", "dp", "cd", "item", "time", "study", "steal", "upgrade",
          "escape", "relation", "drop", "redluck", "luck9", "lockany", "pill", "durable", "view", "luckinf",
          "train10", "trainmax", "studyone", "perfect", "heart", "contract", "enter", "orangeluck",
-         "nomeet", "absorb", "godup", "doorup", "seed", "fastreal", "relicpick", "bag"]
+         "nomeet", "absorb", "godup", "doorup", "seed", "fastreal", "relicpick", "bag", "clicktp"]
 
 # NPC 응답 결과(1=수락)를 확인하는 'cmp dword ptr [r14+30h], 1' 명령
 _ACCEPT = ("41837E3001", 0x1800)
@@ -473,6 +474,8 @@ HOOKS = {
     "seed": ("DataUnit/TaoistHeart", "SeedUpLevel", 2, ("seed",)),
     "fastreal": ("UIBase", "DelayTime", 3, ("fastreal",)),
     "relicpick": ("ConfGameDifficultyValue", "IsUnlock", 1, ("relicpick",)),
+    # 지도에서 마우스로 누른 칸을 구한 직후. 창이나 버튼 위를 누른 것과 걷는 중에 누른 것은 게임이 이미 걸러 냈다
+    "click": ("MapWorldMgr", "OnUpdate", 0, ("clicktp",), ("488B4E18488BC348C1E8203BD9", 0x1400)),
     "bag": ("DataUnit/UnitDataProps", "GetGridMaxNum", 0, ("bag",)),      # 가방의 최대 칸. 화면과 가득 찼는지 검사가 모두 이 함수를 쓴다
 }
 
@@ -514,8 +517,20 @@ METHODS.update({
 # 게임의 타이머 (멈췄을 때 다시 돌린다)
 UNITY["MonoBehaviour"] = ("UnityEngine.CoreModule", "UnityEngine")
 # 비급을 배우고 장착까지 시키는 게임 함수 (게임이 만드는 NPC에게 쓰는 것). 모자란 자질과 도점을 채워 준다
+METHODS.update({
+    "AuctionStart": ("MapBuildTownAuction", "<OnSystem>b__18_0", 0), "AuctionJoin": ("UnitActionTownAuctionJoin", ".ctor", 1),
+    "ApplyEquip": ("WorldUnitBase", "UpdateConf", 0), "WingUp": ("DataUnit/RebornData", "AddPrefixUp", 1), "DynSet": ("DynInt", "set_baseValue", 1),
+    "HeartClear": ("DataUnit/TaoistHeart", "ClearHeartEffectLuck", 2), "HeartLevel": ("DataUnit/TaoistHeart", "InitHeartEffectHP", 2),
+    "HeartSkill": ("DataUnit/TaoistHeart", "InitSkillHeart", 1),
+})
 METHODS["StudyEquip"] = ("DramaFunction", "<CreateSoulSwordNpc>g__StudyAndEquip|344_3", 2)
 METHODS["MartialEquip"] = ("UnitActionMartialEquip", ".ctor", 2)
+# 인물 정보: 장착한 무예의 이름·품질·부가 효과(게임이 설명 창에 쓰는 함수), 배우기, 선천운명 바꾸기
+METHODS.update({
+    "PropInfo": ("DataProps/PropsData", "get_propsInfoBase", 0), "MartialLevel": ("MartialInfoData", "get_level", 0), "MartialName": ("MartialInfoData", "get_name", 0),
+    "MartialDesc": ("UIMartialInfoTool", "GetDesc", 1), "Study": ("DataUnit/UnitInfoData", "StudyActionMartialProp", 1),
+    "NewLuck": ("DataUnit/LuckData", ".ctor", 0), "CreateLuck": ("WorldUnitBase", "CreateLuck", 1),
+})
 METHODS["PotOwned"] = ("DevilDemonMgr", "IsOpenDevilDemon", 0)
 METHODS["PotUsable"] = ("DevilDemonMgr", "IsCanUse", 0)
 METHODS["EyeUsable"] = ("DataWorld/World/GodEyeData", "IsCanUse", 0)
@@ -536,6 +551,9 @@ LOOKS = [("hat", "모자"), ("head", "얼굴형"), ("hair", "뒷머리"), ("hair
 LOOK_Y = {"eyebrows": 4, "eyes": 5, "nose": 6, "mouth": 7}      # 높이를 조절할 수 있는 부위 -> 순서
 # 이름과 인자 수가 같은 메서드가 여럿이라 인자 타입으로 고르는 것
 TYPED = {
+    "MartialOff": ("UnitActionMartialUnequip", ".ctor", ("MartialType", "Int32")), "Prefixes": ("ConfBattleSkillPrefixValue", "GetPrefix", ("ActionMartialData",)),
+    "SkillValue": ("BattleSkillValueData", ".ctor", ("MartialData",)),
+    "PrefixText": ("UIMartialInfoTool", "GetDescRichText", ("SkillPrefixData", "String", "BattleSkillValueData", "String", "String", "Int32", "Boolean")),
     "LuckAdd": ("UnitActionLuckAdd", ".ctor", ("Int32",)), "LuckDel": ("UnitActionLuckDel", ".ctor", ("Int32",)),
     "SetPoint": ("UnitActionSetPoint", ".ctor", ("Vector2Int",)),
     "RelationSet": ("UnitActionRelationSet", ".ctor", ("WorldUnitBase", "UnitRelationType", "Int32")),
@@ -597,6 +615,17 @@ TABLES = {
     "story": ("dramaNpc", "ConfDramaNpc", "name", "", (), "DramaNpc"),
     "addnpc": ("modNpcAddWorld", "ConfModNpcAddWorld", "name1", "name2", ("sex",), "ModNpcAddWorld"),   # 모드가 월드에 넣는 NPC (성, 이름)
     "grade": ("roleGrade", "ConfRoleGrade", "gradeName", "phaseName", ("grade", "phase"), ""),
+    # 돌파로 얻는 것: 명우(종류·효과·접두), 신혼(종류·단계), 도심(종류·상태), 도종, 규칙 영역(속성별 효과·수치)
+    "wing": ("wingmanBase", "ConfWingmanBase", "name", "effectDesc", (), ""),
+    "wingeff": ("wingmanEffect", "ConfWingmanEffect", "name", "desc", (), ""),
+    "wingfix": ("wingmanFixValue", "ConfWingmanFixValue", "name", "desc", ("wingManID",), ""),
+    "elder": ("elderBase", "ConfElderBase", "name", "desc", (), ""),
+    "elderlv": ("elderLevel", "ConfElderLevel", "", "", ("elderID", "level", "grade", "exp"), ""),
+    "heart": ("taoistHeart", "ConfTaoistHeart", "heartName", "heartDescribe", ("taoistSeedExpMax",), ""),
+    "heartfx": ("taoistHeartEffect", "ConfTaoistHeartEffect", "", "", ("taoistHeartID", "level", "feature", "feature2"), ""),
+    "doseed": ("taoistSeed", "ConfTaoistSeed", "seedName", "seedDescribe", (), ""),
+    "field": ("fieldSkillType", "ConfFieldSkillType", "", "desc", ("basType", "level"), ""),
+    "fielditem": ("fieldSkillItem", "ConfFieldSkillItem", "", "", ("basType", "dpMax"), ""),
 }
 for _f, _c, _a, _b, _n, _ in TABLES.values():
     OPT_FIELDS.setdefault("ConfMgr/Data", []).append(_f)
@@ -617,19 +646,27 @@ VALUE_TABLES = {
     "battleValueScale": ("ConfBattleValueScale", ("group", "grade", "color", "scale"), ()),
     "roleEffect": ("ConfRoleEffect", (), ("value",)),
     "battleEffect": ("ConfBattleEffect", ("typeID",), ("value1", "value2", "value3", "duration")),
-    "itemPill": ("ConfItemPill", ("effectType", "spCost", "applyCD"), ("effectValue",)),
+    "itemPill": ("ConfItemPill", ("effectType", "spCost", "applyCD", "grade", "useIgnoreGrade", "basRequire"), ("effectValue", "basType")),
+    "itemPillSpRequire": ("ConfItemPillSpRequire", ("grade", "spRequire"), ()),
     "itemHorse": ("ConfItemHorse", (), ("effectValue",)),
     "ringBase": ("ConfRingBase", ("capacity",), ("effectValue",)),
     "itemHobby": ("ConfItemHobby", (), ("effectValue",)),
     "itemRarityMaterials": ("ConfItemRarityMaterials", (), ("effect",)),
     "artifactShape": ("ConfArtifactShape", ("hp", "atk", "def", "crit", "critV", "guard", "guardV", "pfr", "mfr", "durable"), ()),
     "roleGrade": ("ConfRoleGrade", ("grade", "phase", "quality", "growItemNum", "materialsNum"), ("qualityName", "itemShowA", "itemShowB")),
+    "fateGradeRequire": ("ConfFateGradeRequire", (), ("desc",)),
+    "makePillFormula": ("ConfMakePillFormula", ("basPil",), ("herbalRequier", "herbalRequierCount") + tuple("pill" + x for x in "ABCDEF")),
+    "makePillFurnace": ("ConfMakePillFurnace", ("basRequire", "siteNum"), ()),
+    "worldBlockHerb": ("ConfWorldBlockHerb", ("item", "basHerb") + tuple("weight%d" % i for i in range(1, 14)), ()),
+    "schoolStore": ("ConfSchoolStore", ("item",), ()),
+    "artifactShapeMaterial": ("ConfArtifactShapeMaterial", ("basEqp", "coreMaterialID", "rareMaterial", "rareNumMax", "materialNum", "shape"), ()),
 }
 for _f, (_c, _n, _s) in VALUE_TABLES.items():
     if _f not in OPT_FIELDS["ConfMgr/Data"]:
         OPT_FIELDS["ConfMgr/Data"].append(_f)
     OPT_FIELDS[_c + "Base"] = ["_allConfList"]
     OPT_FIELDS[_c + "Item"] = list(dict.fromkeys(OPT_FIELDS.get(_c + "Item", []) + list(_n + _s)))
+OPT_FIELDS["ConfArtifactShapeMaterialItem"].append("materialType")      # 보조 재료의 종류 번호들 (정수 배열)
 # 게임 글자표에 이름이 없거나 너무 긴 효과의 이름
 EFFECTS = {"life": "수명", "escapeCD": "도망 대기시간", "escapeLuck": "도망 시 행운", "escapeFsp": "도망 시 각력", "gradeGrowSucceed": "경지 돌파 성공률",
            "furnaceDurable": "단로 내구도", "durable": "내구도", "basArtAll": "모든 기예 자질", "pfr": "공법 내성", "mfr": "영근 내성"}
@@ -710,11 +747,386 @@ class Values:
         return s
 
 
-OPT_FIELDS["MapBuildBase"].append("allBuildSub")
+OPT_FIELDS["MapBuildBase"] += ["allBuildSub", "buildData"]
+for _c, _f in (("DataUnit/PropertyData", ["bornLuck", "addLuck"]), ("DataUnit/LuckData", ["createTime"]), ("DataUnit/ActionMartialData", ["data", "exp"]),
+               ("ConfMgr/Data", ["battleSkillPrefixValue", "battleSkillMastery"]), ("MartialInfoData", ["martialData"]), ("SkillPrefixData", ["prefixValueItemDesc", "level"]),
+               ("ConfRoleCreateFeatureItem", ["conceal"]), ("ConfBattleSkillMasteryBase", ["_allConfList"]), ("ConfBattleSkillMasteryItem", ["name"] + ["grade%d" % i for i in range(1, 11)])):
+    OPT_FIELDS[_c] = OPT_FIELDS.get(_c, []) + [x for x in _f if x not in OPT_FIELDS.get(_c, [])]
+# 장착 칸: 칸 이름 -> 무예 종류(MartialType). 순서는 _worn의 앞 네 개와 같다
+PARTS = [("무예/영술", 1), ("절기", 2), ("신통", 5), ("신법", 3)]
+OPT_FIELDS["WorldMgr"].append("run")
+OPT_FIELDS.setdefault("WorldUnitDynData", []).append("dpMax")
+OPT_FIELDS["DataUnit/UnitInfoData"] += ["elderData", "fieldSkillData", "reborn", "heart"]
+for _c, _f in {
+    "MapBuildSubBase": ["mainBuild"], "DataBuildTown/TownData": ["auctionData"], "WorldRunMgr": ["roundDay", "mIsRunning"],
+    "DataBuildTown/AuctionData": ["isAuction", "isNotice", "noticeMonth", "allUnitsID", "curUnitsID"],
+    "DataUnit/ElderData": ["id", "exp"], "DataUnit/RebornData": ["wingManID", "wingmanEffectList", "wingmanPrefixList", "wingmanPrefixUp"],
+    "DataUnit/FieldSkillData": ["mainType1", "dp"], "ConfTaoistHeartItem": ["skillGroup", "heartSkills"],
+    "DataUnit/TaoistHeart": ["confID", "state", "heroesSkillGroupID", "seedNeed", "heartEffectLevel", "heartEffectHP"],
+}.items():
+    OPT_FIELDS.setdefault(_c, []).extend(x for x in _f if x not in OPT_FIELDS.get(_c, []))
 OPT_FIELDS["DataMgr"].append("dataGloble")
-OPT_FIELDS.setdefault("WorldUnitDynData", []).extend(["playerView", "propGridNum"])
+# 육성 도우미: 사냥터·지도 사건·가게 재고
+OPT_FIELDS.update({"DataGrid/GridData": ["areaBaseID", "decorateID", "_isBlock"], "DataMap/EventData": ["soleID", "id", "originPoint"], "MapBuildTown": ["buildTownData"], "BuildDataBase": ["values"],
+                   "MapBuildTownMarket": ["data"], "MapBuildTownMarket/Data": ["props"], "MapBuildTownFactory": ["data"], "MapBuildTownFactory/Data": ["props", "shapeProps"],
+                   "MapBuildSchoolStore": ["data"], "MapBuildSchoolStore/Data": ["itemsStore", "itemsStock"]})
+OPT_FIELDS["DataMap/Map"] = OPT_FIELDS.get("DataMap/Map", []) + ["allGridEventID"]
+OPT_FIELDS["DataGrid/Grid"] = OPT_FIELDS.get("DataGrid/Grid", []) + ["allGrid"]
+GROUNDS = {175: 1, 176: 2, 177: 3, 178: 4, 180: 5, 190: 6, 210: 7, 220: 8}      # 칸 장식 번호의 앞부분 -> 사냥터 종류 (게임 글 building1001Name 뒤의 숫자)
+# 게임의 사건·전투·보상 표를 따라가 확인한 것. 대요수는 잠시 나타났다 사라지고, 왕은 잡을 때까지 남는 지도 사건이다
+BEASTS = {(a, k): n + k - 1 for a, n in ((2, 1101), (4, 1107), (8, 1115), (10, 1121)) for k in range(1, 7)}
+BEASTS.update({(6, 7): 1113, (6, 8): 1114})
+ROAMERS = {3: (2001, 2002), 5: (2003, 2004), 7: (2005, 2006), 9: (2007, 2008)}      # 사냥터가 없는 지역의 대요수
+KING_AT = {3: (80, 8), 4: (128, 13), 5: (186, 60), 6: (181, 95), 7: (165, 185), 8: (135, 184), 9: (41, 184)}      # 왕을 다시 만드는 자리 (createEventPoint, 간격 24개월)
+KINGS = {3: 3002, 4: 3003, 5: 3004, 6: 3005, 7: 3006, 8: 3007, 9: 3008}
+# 법보의 핵심 재료 -> (떨어뜨리는 왕의 지도 사건, x, y). 성황철만 운유곡의 산여가 떨어뜨린다
+CORES = {5121111 + 10 * n: (KINGS[a],) + KING_AT[a] for n, a in enumerate(range(3, 10))}
+CORES.update({5121181: (3010, 52, 106), 5121182: (3009, 21, 154)})
+VALLEY, VALLEYS = 5121191, (5104, 5106, 5108, 5110)
+# 법보의 희소 재료 -> 떨어뜨리는 지역. 그 지역의 모든 대요수가 드물게 떨어뜨린다
+RARES = dict(zip((5341201, 5341301, 5341401, 5341501, 5341601, 5341701, 5341801, 5341901, 5342001, 5342101), ((3, 4), (3, 4), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (10,), (9, 10))))
+# 속성 영기·영주는 게임의 안내 글이 여섯 가지 모두 적염의 경계라고 적혀 있어, 실제로 떨어지는 사냥터를 따로 둔다: 아이템 번호 앞부분 -> 사냥터 종류
+ORBS = {503172 + 6 * g + i: i + 1 for g in range(4) for i in range(6)}
+ORBS.update({503196: 7, 503197: 8})
+
+
+# 아이템 표의 자질 이름 -> 인물의 자질 필드
+BASIS = {"bas" + a: "basis" + a for a in ("Blade", "Spear", "Sword", "Fist", "Palm", "Finger", "Fire", "Froze", "Thunder", "Wind", "Earth", "Wood")}
+BASIS.update({"basPil": "refineElixir", "basEqp": "refineWeapon", "basGeo": "geomancy", "basSym": "symbol", "basHerb": "herbal", "basMine": "mine"})
+
+# 정해진 곳에서 정해진 일을 해야 얻는 재료: 아이템 -> (안내 글, [(장소, 할 일, 지도 사건 ID들, x, y)]). 좌표는 게임이 사건을 만들 때 쓰는 값이고 실제로는 몇 칸 옆에 생긴다
+_MAP = "오도 대원만에 이른 뒤 영항빙원·모선주·미도황막·적유주를 지나면 신비인 이사가 지리도를 줍니다. 약수를 발라 지리도를 되살리고, 지리도를 펼쳐 '%s의 위치를 조사한다'를 고르면 그 자리에 나타납니다."
+_WUJI = ("무극지경", "1. 오악진형도를 얻어 활성화하고, 보물 매립지의 대요수를 죽여 약수 얻기", (4001, 4002, 4003, 4004, 4005), 173, 145)
+_CAVE = "%d. 유굴에 들어가 정신을 집중하고 명수를 물리쳐 명종 얻기"
+def _drops():
+    """자질 아이템 -> [(지도 사건, 몹 이름, 나타나는 지역, 사냥터 종류, 잘 나오는지)]. 게임의 드랍 표에서 확인한 것.
+    영과 번호 = 화·수·뇌·풍·토·목 105107x~, 도·창·검·권·장·지 105113x~ (끝자리 2가 5품, 6이 1품)"""
+    out = {}
+    put = lambda i, *r: out.setdefault(i, []).append(r)
+    for n, a in enumerate((2, 4, 6, 8, 10)):
+        for k in range(6):
+            root, weapon = 1051072 + 10 * k + n, 1051132 + 10 * k + n
+            g = k + 1 if a != 6 else 7 if k < 3 else 8      # 지역 6은 사냥터가 두 곳뿐이라 세 가지씩 나온다
+            put(root, BEASTS[a, g], "", a, g, False)
+            put(weapon, BEASTS[a, g], "", a, g, True)
+            for ev, half in {3: ((2001, 0), (2002, 1)), 5: ((2003, 0), (2004, 0)), 7: ((2005, 0), (2006, 1)), 9: ((2007, 0), (2008, 1))}.get(a + 1, ()):
+                if k // 3 == half:
+                    put(root, ev, "", a + 1, 0, False)
+                    put(weapon, ev, "", a + 1, 0, False)
+        put(1051196 + 10 * n, (4205, 4201, 4202, 4203, 4204)[n], "단마", a, 0, True)
+        put(1051246 + 10 * n, (4305, 4304, 4301, 4302, 4303)[n], "혈귀(광폭혈괴)", a, 0, True)
+        put(1051296 + 10 * n, 4401 + n, "약령", a, 0, False)
+        put(1051346 + 10 * n, 4901 + n, "현정석령", a, 0, True)
+        put(6161392 + n, 5001 + n, "암염사면", a, 0, True)
+    return out
+
+
+DROPS = _drops()
+# 몹이 떨어뜨리지 않는 자질 아이템 -> 얻는 방법
+HINTS = {1051396 + 10 * n: "풍수로 찾은 곳에서 풍수에 성공하면 2권을 얻습니다. 경지에 맞는 책이 나오며, 이 책은 {grade%d}·{grade%d}에서 나옵니다." % (2 * n + 1, 2 * n + 2) for n in range(5)}
+HINTS.update({i: "마을 경매장에 경매품으로 나올 수 있습니다. 경매는 24개월마다 열리고 경매품은 매번 바뀝니다." for i in range(6161397, 6161422)})
+HINTS[6131015] = "천구를 찾아 격파하는 임무를 마치면 전리품으로 받습니다."
+_BREATH = "적유주의 대요수·요수지왕·요수 소굴과 선맹 임무에서 얻습니다. 요수 소굴은 선맹 성벽 밖 황무지에 있습니다."
+STEPS = {
+    5350001: (_MAP % "환허죽해", [_WUJI, ("환허죽해", "2. 푸른 대나무를 물리치고 죽공목심 흡수하기", (71130,), 39, 74), ("명종유굴", _CAVE % 3, (5201,), 39, 72)]),
+    5350002: (_MAP % "옥수빙궁", [_WUJI, ("옥수빙궁", "2. 빙궁 깊은 곳의 빙화를 건드려 흡수하기", (71351, 71133), 166, 137), ("명종유굴", _CAVE % 3, (5204,), 130, 139)]),
+    5350003: (_MAP % "매곡", [_WUJI, ("매곡", "2. 요수를 물리치고 매양 흡수하기", (71132,), 144, 82), ("명종유굴", _CAVE % 3, (5203,), 144, 81)]),
+    5350004: (_MAP % "진명지허", [_WUJI, ("진명지허", "2. 싸우는 대요수 두 마리를 물리치고 풍부를 얻어 사용하기", (71350, 71131), 97, 51), ("명종유굴", _CAVE % 3, (5202,), 97, 51)]),
+    5350005: (_MAP % "적막사주", [_WUJI, ("적막사주", "2. 물줄기를 조사하기", (71134,), 25, 198), ("양염정금 광맥", "3. 양염정금 얻기", (71122, 71123), 25, 197),
+                                 ("적막사주", "4. 양염정금을 수은에 녹여 홍원 흡수하기", (71134,), 25, 198), ("명종유굴", _CAVE % 5, (5205,), 6, 189)]),
+    5021404: (_BREATH + " 우화 초기의 병목에서 돌파를 누르면 10개를 연화해 혼돈 영식으로 바꿉니다.", []),
+    7000173: ("우화 초기의 병목에서 돌파를 누르고 혼돈의 숨결 10개를 연화하면 얻습니다. 혼돈의 숨결은 " + _BREATH, []),
+    5021714: (_BREATH + " 우화 중기의 병목에서 돌파를 누르면 5개를 연화해 청정 영식으로 바꿉니다.", []),
+    7000174: ("우화 중기의 병목에서 돌파를 누르고 상품 혼돈의 숨결 5개를 연화하면 얻습니다. 상품 혼돈의 숨결은 " + _BREATH, []),
+    5082235: ("우화 후기에 모선주·미도황막·적유주를 지나면 팔황 수호령이 나타나 줍니다. 싸움 없이 대화만 끝내면 됩니다.", []),
+    5082245: ("선천일기·목을 받은 뒤 적유주로 가면 현명이 나타납니다. 현명의 작은 딸 약천을 찾아 주면 얻습니다.",
+              [("현명", "1. 대화하고 팔찌를 받아 사용하기", (72001,), 5, 179), ("약천", "2. 돌아가도록 설득하기", (72002,), 196, 194), ("현명", "3. 돌아가 알리고 선천일기·수 받기", (72001,), 5, 179)]),
+    5082255: ("우화 후기에서 수련을 가득 채워 돌파할 수 있게 되면 근처에 신비한 마을이 나타납니다.", [("신비한 마을", "들어가서 이야기를 끝까지 진행하기", (72003,), 7, 152)]),
+    7000066: ("선천일기 세 개를 참오해 선력 3개를 모으고 우화 후기 수련을 가득 채우면 신비인 이사가 신루를 알려 줍니다.",
+              [("신비인 이사", "1. 대화하기 (먼저 거절했을 때만 지도에 남음)", (60201,), 0, 0), ("신루", "2. 이 자리에서 5칸 안에 서서 풍수 하기", (60205,), 12, 152), ("신루", "3. 나타난 신루에 들어가 령주를 취하고 수호 짐승 물리치기", (60202,), 12, 152)]),
+    5082205: ("신령주를 얻은 뒤 지도에서 풍수를 하면 등선의 땅이 나타납니다. 자리는 정해져 있지 않고, 요기로 오염된 곳이면 다시 풍수를 해야 합니다. 그곳에서 신령주를 활성화하고 등선 뇌겁을 버티면 얻습니다.",
+              [("등선의 땅", "들어가서 신령주를 활성화하고 뇌겁 버티기", (60204, 60203), 0, 0)]),
+    5082275: ("등선 초기의 병목에서 돌파를 누르면 하늘이 붉고 푸르게 물들며 싸움이 벌어집니다.", [("얼음과 불의 투쟁", "찾아가 이야기를 끝까지 진행하기", (72010,), 4, 114)]),
+    5082285: ("등선 중기의 병목에서 돌파를 누르고 이야기를 진행하면 후토의 화신이 나타납니다.", [("후토의 화신", "대화하고 물리치기", (72011,), 18, 158)]),
+}
+
+
+def guide_block(i, guide, world, realm=0, free=False):
+    """지금 이 아이템을 쓸 수 없는 까닭: "" 쓸 수 있음, "bas" 자질이 이미 상한 이상, "grade" 경지가 모자람. 게임이 약을 쓸 때 하는 검사와 같다.
+    realm: 약이 아닌 물건의 경지, free: 경지 조건 무시를 켰을 때"""
+    pill = guide.get("use", {}).get(i)
+    bas, cap, need = pill or ("", 0, realm)
+    if bas in BASIS and world["attrs"].get(BASIS[bas], 0) >= cap:
+        return "bas"
+    if need > world["at"][0] and not free and not (pill and world.get("sp", 0) >= guide.get("sp", {}).get(need, 1 << 30)):
+        return "grade"
+    return ""
+
+
+def guide_text(i, guide):
+    """재료의 출처 글 (게임의 안내 글). 사냥터가 잘못 적힌 것은 실제 사냥터로 바꾼다"""
+    if i in STEPS:
+        return STEPS[i][0]
+    if i in HINTS:
+        return re.sub(r"\{grade(\d+)\}", lambda m: guide.get("grade", {}).get(int(m[1]), m[1] + "단계 경지"), HINTS[i])
+    if i in DROPS:      # 게임에 글이 없어 드랍 표로 만든다
+        s, name = [], lambda r: r[1] or guide["beast"].get(r[0]) or "대요수"
+        for r in DROPS[i]:
+            if r[0] // 10 == 200:
+                s.append("{#areaName%d}의 대요수 %s도 드물게 떨어뜨립니다." % (r[2], name(r)))
+            else:
+                s.append("{#areaName%d}의 %s%s 떨어뜨립니다. 그 지역에 머문 채 달을 넘기면 지도에 나타날 수 있고, 6개월 뒤 사라집니다." % (r[2], name(r) + ("이" if (ord(name(r).split("(")[0][-1]) - 0xAC00) % 28 else "가"), " 잘" if r[4] else " 드물게"))
+        return " ".join(s)
+    s = guide["text"].get(i)
+    if s is None:      # 같은 재료의 낮은 등급은 글이 없다
+        s = next((guide["text"][x] for x in range(i // 10 * 10, i // 10 * 10 + 10) if x in guide["text"]), "") if i // 10 in ORBS else ""
+    if i // 10 in ORBS:
+        s = re.sub(r"\{#building1001Name\d\}", "{#building1001Name%d}" % ORBS[i // 10], s)
+    return s
+
+
+def _sold(ids, world):
+    """아이템들 중 하나를 파는 가게: [(가입 필요, 거리, 가게, 파는 곳, 아이템 ID)]. 살 수 있는 곳부터, 가까운 곳부터"""
+    me, out = world["me"], []
+    for b in world["shops"]:
+        for key, where in (("market", "시장"), ("factory", "공방"), ("shapes", "공방"), ("store", "취보선루")):
+            hit = [i for i in ids if i in (b.get(key) or ())]
+            if hit:
+                out.append((key == "store" and not b.get("mine", True), max(abs(b["x"] - me[0]), abs(b["y"] - me[1])), b, where, hit[0]))
+    return sorted(out, key=lambda x: x[:2])
+
+
+def _brew_need(i, guide, world):
+    """단약을 만드는 데 필요한 것: (단방 ID, 필요한 연단, 지금 연단, 쓸 수 있는 단로들, [(약재, 필요 수, 보유 수)]). 단약이 아니면 None"""
+    rid = guide["recipe"].get(i, 0)
+    if rid not in guide.get("brew", {}):
+        return None
+    need, herbs = guide["brew"][rid]
+    now = world["attrs"].get("refineElixir", 0)
+    pots = [k for k, (bas, site) in sorted(guide["pot"].items(), key=lambda x: (-x[1][0], x[0])) if bas <= max(now, need) and site >= len(herbs)]
+    return rid, need, now, pots, [(h, n, world["bag"].get(h, 0)) for h, n in herbs]
+
+
+def _offer(what, locked, where):
+    return what + (": %s (이 종문에 가입해야 구입)" if locked else ": %s에서 판매 중") % where
+
+
+def _brew_spots(i, guide, world):
+    """단약에 아직 없는 것(단방, 단로, 약재)을 살 수 있는 곳. 종류마다 두 곳까지"""
+    rid, _, _, pots, herbs = _brew_need(i, guide, world)
+    out, name = [], lambda k: guide["item"].get(k, "?")
+
+    def put(what, ids, most=2):
+        hit = _sold(ids, world)
+        for locked, _, b, where, k in hit[:most]:
+            out.append((b["name"], _offer(what(k), locked, where), b["area"], b["x"], b["y"], ""))
+        return hit and not hit[0][0]
+    for _, _, b, where, _ in _sold([rid], world)[:2]:      # 단방을 파는 공방은 정련도 대신 해 준다
+        if where == "공방":
+            out.append((b["name"], "공방에서 단방 판매, 대리 정련", b["area"], b["x"], b["y"], ""))
+        elif not world["bag"].get(rid):
+            put(lambda k: "단방", [rid], 1)
+    if not any(world["bag"].get(k) for k in pots):
+        put(lambda k: "단로 " + name(k), pots)
+    for h, n, have in herbs:
+        if have >= n or put(lambda k: "약재 " + name(k), [h]):
+            continue
+        book = guide["herb"].get(h)
+        if book:      # 파는 곳이 없으면 캐야 하므로 약보를 파는 곳
+            if not world["bag"].get(book[0]):
+                put(lambda k: name(k), [book[0]], 1)
+        elif h != i:
+            out.extend((r[0], "약재 %s: %s" % (name(h), r[1])) + r[2:] for r in guide_spots(h, guide, world)[:2])
+    return out
+
+
+def brew_text(i, guide, world):
+    """단약을 만들 때 지금 모자란 것을 알려 주는 글. 단약이 아니면 빈 글"""
+    v = _brew_need(i, guide, world)
+    if not v:
+        return ""
+    rid, need, now, pots, herbs = v
+    name = lambda k: guide["item"].get(k, "?")
+    s = ["직접 만들기: 단방을 배우고 기예의 연단에서 단로와 약재로 만듭니다. 연단 자질 %d 이상 필요 (지금 %d%s)." % (need, now, "" if now >= need else ", 먼저 올려야 함")]
+    s.append("단방: %s." % ("보유 중" if world["bag"].get(rid) else "이미 배웠으면 사지 않아도 됨"))
+    have = [k for k in pots if world["bag"].get(k)]
+    s.append("단로: %s." % (name(have[0]) + " 보유 중" if have else "재료 칸 %d개 이상인 것" % len(herbs)))
+    s.append("약재: " + ", ".join("%s %d개 (보유 %d)" % (name(h), n, c) for h, n, c in herbs) + ".")
+    for h, n, c in herbs:
+        book, hit = guide["herb"].get(h), _sold([h], world)
+        if c < n and book and (not hit or hit[0][0]):
+            s.append("%s: %s에서 캘 수 있음 (%s와 약재 자질 %d 필요, 지금 %d)." % (name(h), "·".join(guide["area"].get(a, "?") for a in book[2]), name(book[0]), book[1], world["attrs"].get("herbal", 0)))
+    s.append("공방에 맡기기: 단방을 파는 공방에 약재와 영석을 내면 대신 만들어 줍니다. 단방·단로·연단 자질은 필요 없지만 품질이 낮습니다.")
+    return "\n".join((s[-1], s[0], " ".join(s[1:3]), *s[3:-1]))
+
+
+def _aux(v, guide, world):
+    """법보의 보조 재료: (쓸 수 있는 아이템 ID들, 가진 개수)"""
+    ids = [i for k in v["kinds"] for i in guide["mats"].get(k, ())]
+    return ids, sum(world["bag"].get(i, 0) for i in ids)
+
+
+def craft_text(i, guide, world):
+    """법보를 만드는 방법과 지금 가진 재료. 만들 수 있는 법보가 아니면 빈 글"""
+    v = guide.get("craft", {}).get(i)
+    if not v:
+        return ""
+    name, bag, now = lambda k: guide["item"].get(k, "?"), world["bag"], world["attrs"].get("refineWeapon", 0)
+    fire = [k for k in guide["fire"] if bag.get(k)]
+    s = ["공방에 맡기기: 이 법보의 연기보를 파는 공방의 연기에서 핵심 재료, 보조 재료, 영석을 내면 됩니다. 연기보·연기 자질·진화는 필요 없지만 희소 재료는 넣을 수 없습니다.",
+         "직접 만들기: 연기보를 사서 배운 뒤 (연기 자질 %d 이상 필요, 지금 %d%s) 기예의 연기에서 만듭니다. 진화가 더 필요하고, 희소 재료를 넣으면 품질이 좋아집니다." % (v["bas"], now, "" if now >= v["bas"] else ", 먼저 올려야 함"),
+         "핵심 재료: %s 1개 (보유 %d)" % (name(v["core"]), bag.get(v["core"], 0)),
+         "보조 재료: %s 합쳐서 %d개 (보유 %d)" % ("·".join(guide["kind"].get(k, "?") for k in v["kinds"]), v["num"], _aux(v, guide, world)[1]),
+         "직접 만들 때만: 연기보 (%s), 진화 (%s), 희소 재료 %s %d개까지 (보유 %d)" % ("보유 중" if bag.get(v["book"]) else "이미 배웠으면 사지 않아도 됨", name(fire[-1]) + " 보유 중" if fire else "아무거나 하나", name(v["rare"]), v["rareMax"], bag.get(v["rare"], 0))]
+    mine = ["%s (%s)" % (name(k), "·".join(guide["area"][a] for a in guide["mine"][k])) for k in _aux(v, guide, world)[0] if guide["mine"].get(k)]
+    if mine and _aux(v, guide, world)[1] < v["num"]:
+        s.insert(4, "채광으로 얻는 보조 재료: " + ", ".join(mine[:6]))
+    if v["core"] == VALLEY:
+        s.append("%s: 운유곡에서 나오는 산여가 떨어뜨립니다. 운유곡의 혈동의 진에 명혼의 숨결을 넣으면 산여를 불러낼 수 있습니다." % name(VALLEY))
+    return "\n".join(s)
+
+
+def craft_ready(i, guide, world):
+    """법보를 만들 재료가 모였는지"""
+    v = guide["craft"][i]
+    return bool(world["bag"].get(v["core"])) and _aux(v, guide, world)[1] >= v["num"]
+
+
+def _craft_spots(i, guide, world):
+    """법보를 만드는 순서대로: 핵심 재료, 보조 재료, 공방, 진화, 희소 재료. 이미 있는 것은 뺀다"""
+    v, me, bag, out = guide["craft"][i], world["me"], world["bag"], []
+    name, far = lambda k: guide["item"].get(k, "?"), lambda x, y: max(abs(x - me[0]), abs(y - me[1]))
+    live = sorted(world["events"], key=lambda e: far(*e[2:4]))
+    absent = "지금 없음, 이 지역에서 달을 넘기면 나타날 수 있음"
+
+    def shop(what, ids, most):
+        for locked, _, b, where, k in _sold(ids, world)[:most]:
+            out.append((b["name"], _offer(what(k), locked, where), b["area"], b["x"], b["y"], ""))
+    if not bag.get(v["core"]):
+        what = "핵심 재료 %s: " % name(v["core"])
+        if v["core"] == VALLEY:
+            out += [("운유곡", what + "안에서 산여 물리치기", a, x, y, sole) for sole, n, x, y, a in live if n in VALLEYS][:2]
+        elif v["core"] in CORES:
+            ev, x, y = CORES[v["core"]]
+            king = guide["beast"].get(ev) or "대요수의 왕"
+            here = [(king, what + "물리치면 나옴 (지금 나타나 있음)", a, ex, ey, sole) for sole, n, ex, ey, a in live if n == ev]
+            out += here or [(king, what + "지금 없음, 이 근처에 24개월마다 다시 나타날 수 있음", world.get("steps", {}).get((x, y), 0), x, y, "")]
+    ids, have = _aux(v, guide, world)
+    if have < v["num"]:
+        shop(lambda k: "보조 재료 " + name(k), ids, 2)
+        near = {}      # (지역, 사냥터 종류) -> 그 지역의 괴물이 떨어뜨리는 보조 재료
+        for k in ids:
+            for a in guide["from"].get(k, ()):
+                near.setdefault(a, []).append(k)
+        rows = [(min(ps, key=lambda p: far(*p)), a, kind) for (a, kind), ps in world["grounds"].items() if a in near]
+        for (x, y), a, kind in sorted(rows, key=lambda r: far(*r[0]))[:2]:
+            out.append((guide["ground"].get(kind, "사냥터"), "보조 재료 %s: 들어가서 괴물 사냥" % "·".join(name(k) for k in near[a][:3]), a, x, y, ""))
+        inside = lambda a: "·".join(name(k) for k in ids if k in guide["valley"] and a in guide["mine"].get(k, ()))      # 운유곡마다 그 지역의 재료만 나온다
+        out += [("운유곡", "보조 재료 %s: 안에서 얻기" % inside(a), a, x, y, sole) for sole, n, x, y, a in live if n in VALLEYS and inside(a)][:1]
+    for _, _, b, _, _ in _sold([v["book"]], world)[:2]:
+        out.append((b["name"], "공방의 연기에 맡겨 만들기, 연기보 판매", b["area"], b["x"], b["y"], ""))
+    if not any(bag.get(k) for k in guide["fire"]):
+        shop(lambda k: "진화 %s (직접 만들 때)" % name(k), guide["fire"], 2)
+    if bag.get(v["rare"], 0) < v["rareMax"] and v["rare"] in RARES:
+        what, areas = "희소 재료 %s: " % name(v["rare"]), RARES[v["rare"]]
+        kinds = {n: k for k, n in BEASTS.items()} | {n: (a, 0) for a, ns in ROAMERS.items() for n in ns}
+        here = [(guide["beast"].get(n) or "대요수", what + "물리치면 드물게 나옴 (지금 나타나 있음)", a, x, y, sole) for sole, n, x, y, a in live if n in kinds and a in areas]
+        rows = sorted(((min(ps, key=lambda p: far(*p)), k) for k, ps in world["grounds"].items() if k[0] in areas), key=lambda r: far(*r[0]))
+        out += here[:3] or [(guide["beast"].get(BEASTS.get(k)) or "대요수", what + absent, k[0], x, y, "") for (x, y), k in rows[:2]]
+    return out
+
+
+def guide_spots(i, guide, world):
+    """아이템 하나를 구할 수 있는 곳: [(장소, 할 일, 지역 번호, x, y, 사건 고유 번호)]. 지금 바로 되는 곳부터, 그 안에서는 가까운 곳부터"""
+    if i in guide.get("craft", {}):
+        return _craft_spots(i, guide, world)
+    raw, me = guide_text(i, guide), world["me"]
+    if i in STEPS and STEPS[i][1]:      # 순서대로 하는 일이라 거리로 정렬하지 않는다
+        rows = []
+        for name, do, ids, x, y in STEPS[i][1]:
+            live = next((v for v in world["events"] if v[1] in ids), None)
+            if live:
+                rows.append((name, do + " (지금 나타나 있음)", live[4], live[2], live[3], live[0]))
+            elif x:
+                rows.append((name, do, world.get("steps", {}).get((x, y), 0), x, y, ""))
+        return rows
+    if i in STEPS and _BREATH in raw:
+        raw = "<root0>{#areaName10} 대요수 %s</root0>" % "".join("{#building1001Name%d}" % k for k in range(1, 7))
+    if guide["recipe"].get(i, 0) in guide.get("brew", {}):
+        return _brew_spots(i, guide, world)
+    far = lambda x, y: max(abs(x - me[0]), abs(y - me[1]))
+    last = 0      # "뇌벌의 땅에서 대요수를"처럼 지역이 빠진 글은 앞 글의 지역
+    recipe, out = guide["recipe"].get(i, 0), []
+    for ev, name, a, k, often in DROPS.get(i, ()):
+        name, live = name or guide["beast"].get(ev) or "대요수", [v for v in world["events"] if v[1] == ev]
+        for sole, _, x, y, here in live:
+            out.append((0, name, "지금 있음, 잡으면 " + ("잘 나옴" if often else "드물게 나옴"), here, x, y, sole))
+        v = world["grounds"].get((a, k))
+        if v and not live:
+            x, y = min(v, key=lambda p: far(*p))
+            out.append((3, name, "지금 없음, 이 지역에서 달을 넘기면 나타날 수 있음", a, x, y, ""))
+    if i in DROPS:
+        raw = ""
+    want = {}      # (가게, 지역) -> 대도시만
+    for s in re.split(r"</root\d>", raw):
+        for a in {int(x) for x in re.findall(r"areaName(\d+)", s)}:
+            for w in ("시장", "공방", "취보선루"):
+                if w in s:
+                    want[(w, a)] = want.get((w, a), True) and "대도시" in s
+        a = [int(x) for x in re.findall(r"areaName(\d+)", s)]
+        kinds = list(dict.fromkeys(int(x) for x in re.findall(r"building1001Name(\d)", s)))
+        king = "왕" in re.sub(r"<[^<>]*>", "", s)
+        a = last = a[0] if a else last
+        if not a or not (kinds or "대요수" in s):
+            continue
+        ids = {KINGS.get(a)} if king else {BEASTS.get((a, k)) for k in kinds} | set(() if kinds else ROAMERS.get(a, ()))
+        for sole, n, x, y, here in world["events"]:
+            if n in ids:
+                out.append((0, guide["beast"].get(n) or "대요수", "대요수의 왕이 지금 있는 곳" if king else "대요수가 지금 있는 곳", here, x, y, sole))
+        there = {n for _, n, _, _, _ in world["events"]}
+        if king and a in KING_AT and KINGS.get(a) not in there:
+            out.append((3, guide["beast"].get(KINGS[a]) or "대요수의 왕", "지금 없음, 이 근처에 24개월마다 다시 나타날 수 있음", world.get("steps", {}).get(KING_AT[a], a), *KING_AT[a], ""))
+        for k in () if king else kinds:
+            v = world["grounds"].get((a, k))
+            if not v:
+                continue
+            x, y = min(v, key=lambda p: far(*p))
+            if "괴물" in s:
+                out.append((3, guide["ground"].get(k, "사냥터"), "들어가서 사냥", a, x, y, ""))
+            elif "대요수" in s and BEASTS.get((a, k)) not in there:      # 대요수는 사냥터 안이 아니라 지도에 나타난다
+                out.append((3, guide["beast"].get(BEASTS.get((a, k))) or "대요수", "지금 없음, 이 지역에서 달을 넘기면 나타날 수 있음", a, x, y, ""))
+    for b in world["shops"]:
+        what = []
+        for w, key, have, none in (("시장", "market", "시장에서 판매 중", "시장 (지금은 재고 없음)"), ("취보선루", "store", "취보선루에 있음", "취보선루 (지금은 재고 없음)")):
+            if b[key] is None:
+                continue
+            if i in b[key]:
+                what.append((1, have) if b.get("mine", True) else (5, "취보선루 (이 종문에 가입해야 구입)"))
+            elif w == "시장" and (w, b["area"]) in want and (b["big"] or not want[(w, b["area"])]) and not recipe:
+                what.append((4, none))
+        if b["factory"] is not None:
+            if recipe and recipe in b["factory"]:
+                what.append((2, "공방에서 단방 판매 중"))
+            elif not recipe and i // 10 in ORBS and ("공방", b["area"]) in want:
+                what.append((4, "공방에서 조각을 합성"))
+        for r, w in what:
+            out.append((r, b["name"], w, b["area"], b["x"], b["y"], ""))
+    seen, rows = set(), []
+    for r in sorted(out, key=lambda r: (r[0], far(r[4], r[5]))):
+        if r[1:] not in seen:
+            seen.add(r[1:])
+            rows.append(r[1:])
+    return rows
+
+
+def guide_ready(rows):
+    """지금 바로 구할 수 있는 곳이 있는지"""
+    return any("지금 없음" not in r[1] and "재고 없음" not in r[1] and "가입해야" not in r[1] for r in rows)
+
+
+OPT_FIELDS.setdefault("WorldUnitDynData", []).extend(["playerView", "propGridNum", "spMax"] + list(BASIS.values()))
 OPT_FIELDS.setdefault("DataUnit/UnitDataProps", []).append("_unit")
-OPT_FIELDS["DataUnit/UnitInfoData"].append("artifactSpriteData")
+OPT_FIELDS["DataUnit/UnitInfoData"] += ["artifactSpriteData", "schoolID"]
 OPT_FIELDS["DataWorld/World"] += ["gameLevel", "animaWeapons", "devilDemonData", "resurgeCount"]
 OPT_FIELDS["DevilDemonMgr"] = ["devilDemonData"]
 OPT_FIELDS["DevilDemonMgr/DevilDemonData"] = ["isDamage", "repairMonth"]
@@ -722,7 +1134,7 @@ OPT_FIELDS["DataWorld/World/GodEyeData"] += ["isDamage", "repairMonth", "godEyeG
 OPT_FIELDS["ConfItemPropsItem"] += ["drop", "sale"]
 OPT_FIELDS["WorldUnitBase"] = ["allTask"]
 OPT_FIELDS["DataUnit/UnitInfoData"] += ["equips", "props", "allTask", "allActionMartial", "skillLeft", "skillRight", "ultimate", "step", "abilitys"]
-OPT_FIELDS.update({"DataProps/PropsData": ["soleID", "values"], "MapBuildTownStorage": ["data"], "MapBuildTownStorage/Data": ["propData"]})
+OPT_FIELDS.update({"DataProps/PropsData": ["soleID", "values", "initValuesHashIndex"], "MapBuildTownStorage": ["data"], "MapBuildTownStorage/Data": ["propData"]})
 OPT_FIELDS["WorldMgr"].append("soulDevourSword")
 OPT_FIELDS["ConfMgr/Data"].append("soulDevourSwordEffects")
 OPT_FIELDS.update({
@@ -783,6 +1195,7 @@ class Engine:
         self.log = log or (lambda s: None)
         self.item_conf = None
         self.slots = {}
+        self.guide, self.shelf, self.phases = {}, {}, {}
         self.lock = threading.RLock()
         self.mem = None
         self.base = self.buf = 0
@@ -1313,6 +1726,15 @@ class Engine:
             need("relicpick")
             a.raw("4C 8B1C24 48B8").raw(struct.pack("<Q", self._method_addr("RelicList")).hex())
             a.raw("49 29C3 49 81FB 00120000").j(JAE, "orig").raw("B0 01 C3")
+        elif name == "click":
+            # rbx = 누른 칸(x, y). 정한 키를 함께 누르고 있으면 칸을 적어 두고 게임의 클릭 처리는 건너뛴다. 이동은 트레이너가 시킨다
+            need("clicktp")
+            skip = self._site(name) + 0x47
+            if self.pe.read(skip - self.base, 1) != b"\xE9":                 # 이 갈래 끝의 '클릭 처리 끝으로' 명령
+                raise TrainerError("이 게임 버전에서는 지원하지 않는 기능입니다: " + name)
+            a.rip("8B0D", self.buf + OFF_CLICK).raw("48B8").raw(struct.pack("<Q", C.cast(C.windll.user32.GetAsyncKeyState, C.c_void_p).value).hex())
+            a.raw("FFD0 66 A90080").j(JE, "orig")
+            a.rip("48 891D", self.buf + OFF_CLICK + 8).rip("FF05", self.buf + OFF_CLICK + 4).rip("E9", skip)
         elif name.startswith("lock_"):
             need("lockany")
             self._build_lock(name, a)
@@ -1667,6 +2089,8 @@ class Engine:
             c = self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", "itemProps")
             if not any(self.mem.i32(x + self.o("ConfBaseItem", "id")) == item_id for x in self._list(self._p(c, "ConfItemPropsBase", "_allConfList"))):
                 raise TrainerError("게임에 없는 아이템 번호입니다: %d" % item_id)      # 게임은 확인하지 않고 깨진 아이템을 넣는다
+            if item_id == self.SOUL:      # 속성이 있어야 하는 물건이라 게임이 말없이 넣지 않는다
+                raise TrainerError("도혼은 게임이 이 방법으로 주지 않아 추가할 수 없습니다. 이미 가진 도혼의 속성은 돌파 옵션 탭에서 바꿀 수 있습니다.")
             # AddProps를 직접 부르면 고유번호 문자열이 없어 게임이 거부하므로, 게임이 보상을 줄 때 쓰는 함수를 쓴다
             self._invoke("RewardProp", self._p(to, "WorldUnitBase", "data"), [("i", item_id), ("i", count), ("b", False)])
 
@@ -1777,7 +2201,7 @@ class Engine:
         반환: 배웠지만 장착하지 못했으면 그 이유, 아니면 빈 글자"""
         with self.lock:
             p = self._person(uid)
-            had = set(self._bag(p)) if uid and learn else ()
+            had = set(self._bag(p))
             with self._objs(("obj", "RandomGetRewardData")) as (r,):
                 self._invoke("MartialArg", r, [("i", martial_type), ("i", level), ("i", grade)])
                 self.mem.w_i32(r + self.o("RandomGetRewardData", "baseID"), base_id)
@@ -1788,8 +2212,10 @@ class Engine:
                     self._invoke("RewardItem", self._p(p, "WorldUnitBase", "data"), [("o", obj), ("b", False)])
                 finally:
                     self._free([h])
+            new = [x for x in self._bag(p) if x not in had]
+            if not new:      # 가방이 가득 차면 게임이 말없이 넣지 않는다
+                raise TrainerError("게임이 비급을 가방에 넣지 않았습니다. 가방이 가득 찼는지 확인해 주세요. (기능 탭의 가방 크기를 늘릴 수 있습니다)")
             if uid and learn:
-                new = [x for x in self._bag(p) if x not in had]
                 if len(new) != 1:
                     raise TrainerError("비급은 건넸지만 어느 것인지 찾지 못해 배우게 하지 못했습니다.")
                 sole = self.mem.string(self._p(new[0], "DataProps/PropsData", "soleID"))
@@ -1819,6 +2245,219 @@ class Engine:
                 return "" if sole in self._worn(p)[1] else "게임이 장착을 허락하지 않음"
             return ""
 
+    # ---------------- 인물 정보 (장착·운명)
+    def _strs(self, arr):
+        n = min(max(self.mem.i32(arr + 0x18), 0), 64) if arr else 0
+        return [self.mem.string(x) if x else "" for x in (struct.unpack("<%dQ" % n, self.mem.read(arr + 0x20, 8 * n)) if n else ())]
+
+    def _learned(self, unit):
+        """배운 무예: {고유 ID: 객체}"""
+        return {self.mem.string(k): v for k, v in self._dict(self._p(self._info(unit), "DataUnit/UnitInfoData", "allActionMartial"))}
+
+    def _martial_row(self, amd):
+        """(종류, 무예 번호, 경지, 숙련도)"""
+        v = self._p(self._p(amd, "DataUnit/ActionMartialData", "data"), "DataProps/PropsData", "values")
+        return struct.unpack("<3i", self.mem.read(v + 0x20 + 12, 12)) + (self.mem.i32(amd + self.o("DataUnit/ActionMartialData", "exp")),)
+
+    def _mastery(self):
+        """숙련도 단계 [(이름 키, [경지별 필요 숙련도])]. 낮은 단계부터"""
+        c = self._p(self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", "battleSkillMastery"), "ConfBattleSkillMasteryBase", "_allConfList")
+        I = "ConfBattleSkillMasteryItem"
+        rows = [(self.mem.string(self._p(x, I, "name")), [self.mem.i32(x + self.o(I, "grade%d" % g)) for g in range(1, 11)]) for x in self._list(c) if x]
+        return sorted(rows, key=lambda r: r[1][0])
+
+    def _lucks_of(self, unit):
+        """(선천운명 자료들, 그 밖의 운명 자료들). 저장되는 자료 자체라 여기 값을 바꾸면 세이브에도 남는다"""
+        P = "DataUnit/PropertyData"
+        d = self._p(self._info(unit), "DataUnit/UnitInfoData", "propertyData")
+        a = self._p(d, P, "bornLuck")
+        n = min(max(self.mem.i32(a + 0x18), 0), 64) if a else 0
+        born = list(struct.unpack("<%dQ" % n, self.mem.read(a + 0x20, 8 * n))) if n else []
+        return a, born, [x for x in self._list(self._p(d, P, "addLuck")) if x]
+
+    def profile(self, uid=""):
+        """인물의 장착과 운명. born·lucks: [(운명 번호, 남은 개월(-1은 계속))], worn: [(칸 이름, 종류, 칸 번호, 고유 ID, 무예 행)],
+        known: 배웠지만 장착하지 않은 것 [(고유 ID, 무예 행)], gear: 장착한 장비의 아이템 번호"""
+        with self.lock:
+            p, m, L = self._person(uid), self.mem, "DataUnit/LuckData"
+            luck = lambda x: (m.i32(x + self.o(L, "id")), m.i32(x + self.o(L, "duration")))
+            _, born, more = self._lucks_of(p)
+            all_ = self._learned(p)
+            rest, abil = self._worn(p)
+            row = lambda s: self._martial_row(all_[s]) if s in all_ else None
+            worn = [(n, t, 0, s, row(s)) for (n, t), s in zip(PARTS, rest)] + [("심법 %d" % (i + 1), 4, i, s, row(s)) for i, s in enumerate(abil)]
+            on = set(self._strs(self._p(self._info(p), "DataUnit/UnitInfoData", "equips"))) - {""}
+            gear = []
+            for x in self._bag(p) if on else ():
+                s = self._p(x, "DataProps/PropsData", "soleID")
+                if s and m.string(s) in on:
+                    gear.append(m.i32(self._p(x, "DataProps/PropsData", "values") + 0x24))
+            return {"born": [luck(x) if x else (0, -1) for x in born], "lucks": [luck(x) for x in more], "worn": worn,
+                    "known": [(s, self._martial_row(v)) for s, v in all_.items() if s not in rest + abil], "gear": gear}
+
+    @staticmethod
+    def _plain(s):
+        """게임의 색 표시를 뺀 글"""
+        return re.sub(r"</?(?:[A-Za-z#][^<>]{0,60})?>", "", re.sub(r"<>([^<>]*?) ?</>", r"\1", s))
+
+    def martial_info(self, uid, sole):
+        """배운 무예 하나의 (이름, 품질, 설명, 부가 효과 글들, 숙련도 단계의 이름, 숙련도, 최대 숙련도). 수치는 게임이 설명 창에 쓰는 함수로 받는다"""
+        with self.lock:
+            m, amd = self.mem, self._learned(self._person(uid)).get(sole)
+            if not amd:
+                raise TrainerError("그 무예를 더 이상 가지고 있지 않습니다.")
+            _, _, g, exp = self._martial_row(amd)
+            conf = self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", "battleSkillPrefixValue")
+            info, h = self._invoke("PropInfo", self._p(amd, "DataUnit/ActionMartialData", "data"), pin=True)
+            hs = [h]
+            try:
+                if m.u64(info) != self.klass["MartialInfoData"]:
+                    raise TrainerError("무예의 정보를 읽지 못했습니다.")
+                md = self._p(info, "MartialInfoData", "martialData")
+                q = m.i32(self._invoke("MartialLevel", info) + 0x10)
+                name = m.string(self._invoke("MartialName", info))
+                s = self._invoke("MartialDesc", 0, [("o", md)])
+                desc = self._plain(self.values.text(m.string(s) if s else "", g, q))
+                lst, h = self._invoke("Prefixes", conf, [("o", amd)], pin=True)
+                hs.append(h)
+                more = []
+                with self._objs(("obj", "BattleSkillValueData")) as (v,):
+                    self._invoke("SkillValue", v, [("o", md)])
+                    for x in self._list(lst) if lst else ():
+                        t = self._p(x, "SkillPrefixData", "prefixValueItemDesc")
+                        if t:
+                            r = self._invoke("PrefixText", 0, [("o", x), ("o", t), ("o", v), ("o", 0), ("o", 0), ("i", 0), ("b", True)])
+                            more.append(self._plain(m.string(r)) if r else "")
+            finally:
+                self._free(hs)
+            step = [(k, need[min(max(g, 1), 10) - 1]) for k, need in self._mastery()]
+            return name, q, desc, [x for x in more if x], next((getattr(self, "steps", {}).get(k, "") for k, n in reversed(step) if exp >= n), ""), exp, max((n for _, n in step), default=0)
+
+    def set_mastery(self, uid, sole):
+        """숙련도를 그 경지의 최대로 올린다. 장착 중이면 효과를 다시 계산한다"""
+        with self.lock:
+            p = self._person(uid)
+            amd = self._learned(p).get(sole)
+            if not amd:
+                raise TrainerError("그 무예를 더 이상 가지고 있지 않습니다.")
+            _, _, g, exp = self._martial_row(amd)
+            top = max((need[min(max(g, 1), 10) - 1] for _, need in self._mastery()), default=0)
+            if exp < top:
+                self.mem.w_i32(amd + self.o("DataUnit/ActionMartialData", "exp"), top)
+                self._invoke("ApplyEquip", p)
+
+    def equip_martial(self, uid, index, sole):
+        """배운 무예를 장착한다. index: 심법 칸 번호 (다른 종류는 0). 그 칸에 있던 것은 배운 것으로 남는다"""
+        with self.lock:
+            p = self._person(uid)
+            amd = self._learned(p).get(sole)
+            if not amd:
+                raise TrainerError("그 무예를 더 이상 가지고 있지 않습니다.")
+            kind = self._martial_row(amd)[0]
+            rest, abil = self._worn(p)
+            if sole in rest + abil:
+                raise TrainerError("이미 장착하고 있는 무예입니다.")
+            was = (abil[index] if index < len(abil) else "") if kind == 4 else rest[[t for _, t in PARTS].index(kind)]
+
+            def put(x):
+                self._action(p, "UnitActionMartialEquip", "MartialEquip", [("o", x), ("i", index)],
+                             {0x3D: "심법 점수가 모자라 장착하지 못했습니다.", 0x3F: "같은 종류의 심법을 다른 칸에 이미 장착하고 있습니다. 그 칸을 바꿔 주세요.",
+                              10: "높은 경지 무예의 장착 한도를 넘어 장착하지 못했습니다."})
+            if was:      # 게임은 빈 칸에만 장착해 준다
+                self.unequip_martial(uid, kind, index)
+            try:
+                put(amd)
+                rest, abil = self._worn(p)
+                if sole not in rest + abil:
+                    raise TrainerError("게임이 장착을 허락하지 않았습니다.")
+            except TrainerError as e:
+                if was and "응답하지" not in str(e):
+                    put(self._learned(p)[was])
+                raise
+
+    def unequip_martial(self, uid, kind, index):
+        with self.lock:
+            p = self._person(uid)
+            self._action(p, "UnitActionMartialUnequip", "MartialOff", [("i", kind), ("i", index)])
+
+    def put_martial(self, uid, kind, index, base_id, grade, level):
+        """새 무예를 만들어 배우고(숙련도 최대) 그 칸에 장착한다"""
+        with self.lock:
+            p = self._person(uid)
+            had = set(self._bag(p))
+            self.add_martial(kind, base_id, grade, level, uid)
+            new = [x for x in self._bag(p) if x not in had]
+            if len(new) != 1:
+                raise TrainerError("비급은 가방에 넣었지만 어느 것인지 찾지 못해 배우게 하지 못했습니다.")
+            old = set(self._learned(p))
+            self._invoke("Study", self._info(p), [("o", new[0])])
+            got = [s for s in self._learned(p) if s not in old]
+            if len(got) != 1:
+                raise TrainerError("비급은 가방에 넣었지만 배우지 못했습니다.")
+            self.set_mastery(uid, got[0])
+            try:
+                self.equip_martial(uid, index, got[0])
+            except TrainerError as e:
+                raise TrainerError("배우기는 했지만 장착하지 못했습니다. %s" % e)
+            return got[0]
+
+    def replace_luck(self, uid, old, new):
+        """운명을 다른 것으로 바꾼다. 추가에 실패하면 원래 것을 되돌린다"""
+        with self.lock:
+            held = self.lucks(uid)
+            if new in held:
+                raise TrainerError("이미 가지고 있는 운명입니다.")
+            if not uid:
+                rec = next((g for g, i, _ in self.fates() if i == old), None)
+                if rec is not None:
+                    return self.swap_fate(rec, new)
+            months = next((n for i, n in self.profile(uid)["lucks"] if i == old), -1)
+            self.del_luck(old, uid)
+            try:
+                self.add_luck(new, uid)
+            except TrainerError:
+                self.add_luck(old, uid)
+                self.set_luck_months(uid, old, months)
+                raise
+
+    def set_luck_months(self, uid, luck_id, months):
+        """남은 개월. -1이면 사라지지 않는다. 게임은 매달 1씩 줄이고 0이 되면 없앤다"""
+        with self.lock:
+            L = "DataUnit/LuckData"
+            x = next((x for x in self._lucks_of(self._person(uid))[2] if self.mem.i32(x + self.o(L, "id")) == luck_id), 0)
+            if not x:
+                raise TrainerError("그 운명을 더 이상 가지고 있지 않습니다.")
+            self.mem.w_i32(x + self.o(L, "duration"), months)
+
+    def set_born_luck(self, uid, index, new):
+        """선천운명 하나를 바꾼다. 선천운명은 따로 저장되므로 효과만 지우고 넣어서는 다시 불러올 때 원래대로 돌아간다"""
+        with self.lock:
+            p, m, L = self._person(uid), self.mem, "DataUnit/LuckData"
+            a, born, _ = self._lucks_of(p)
+            if not 0 <= index < len(born) or not born[index]:
+                raise TrainerError("그 선천운명을 찾지 못했습니다. 다시 불러와 주세요.")
+            was = born[index]
+            old = m.i32(was + self.o(L, "id"))
+            held = self.lucks(uid)
+            if new in held:
+                raise TrainerError("이미 가지고 있는 운명입니다.")
+            with self._objs(("obj", L)) as (x,):      # 이전 운명이 적어 둔 값이 섞이지 않게 새 자료를 만든다
+                self._invoke("NewLuck", x)
+                m.w_i32(x + self.o(L, "id"), new)
+                m.w_i32(x + self.o(L, "duration"), -1)
+                m.w_i32(x + self.o(L, "createTime"), max(m.i32(was + self.o(L, "createTime")), 1))
+                if old in held:
+                    self.del_luck(old, uid)
+                try:
+                    self._invoke("CreateLuck", p, [("o", x)])
+                    if new not in self.lucks(uid):
+                        raise TrainerError("게임이 그 운명을 받아들이지 않았습니다.")
+                except TrainerError:
+                    if old in held:
+                        self._invoke("CreateLuck", p, [("o", was)])
+                    raise
+                m.w_u64(a + 0x20 + 8 * index, x)
+
     def position(self):
         with self.lock:
             i = self._info(self._need_player())
@@ -1832,6 +2471,21 @@ class Engine:
             if not (0 <= x < w and 0 <= y < h):
                 raise TrainerError("지도 밖 좌표입니다. (0~%d, 0~%d)" % (w - 1, h - 1))
             self._action(p, "UnitActionSetPoint", "SetPoint", [("v2", (x, y))])
+
+    def set_click_key(self, vk):
+        """클릭 순간이동에서 함께 누를 키 (0x11 Ctrl, 0x10 Shift)"""
+        with self.lock:
+            if self.mem:
+                self.mem.w_i32(self.buf + OFF_CLICK, vk)
+
+    def take_click(self):
+        """클릭 순간이동으로 누른 칸 (x, y). 없으면 None. 한 번 읽으면 지운다"""
+        with self.lock:
+            if not self.mem or not self.mem.i32(self.buf + OFF_CLICK + 4):
+                return None
+            p = struct.unpack("<ii", self.mem.read(self.buf + OFF_CLICK + 8, 8))
+            self.mem.w_i32(self.buf + OFF_CLICK + 4, 0)
+            return p
 
     def _uid(self, unit):
         return self._p(self._info(unit), "DataUnit/UnitInfoData", "unitID")
@@ -2284,6 +2938,267 @@ class Engine:
             for b, _, _ in bs:
                 self._invoke("Auction", b)
             return len(bs)
+
+    AUCTION_NEAR, AUCTION_CROWD = 5, 12      # 마을에서 이만큼(칸) 안에 오면 연다 / 참가자가 이보다 적으면 채운다
+
+    def _map(self):
+        """열려 있는 월드 지도. 전투 중이거나 지도가 없으면 0"""
+        for s in self._list(self._p(self._p(self._game(), "game", "scene"), "SceneMgr", "allScene")):
+            w = self._p(s, "SceneMap", "world") if s and self.mem.u64(s) == self.klass["SceneMap"] else 0
+            if w:
+                return w
+        return 0
+
+    def keep_auction(self):
+        """주인공이 있거나 바로 옆인 마을의 경매장이 닫혀 있으면 게임의 경매 시작 처리를 불러 연다. 열었으면 True.
+
+        달이 넘어가는 중이거나 경매 화면이 떠 있으면 건드리지 않는다. 참가자는 게임과 같이 그 마을에 있는 인물만 인정된다"""
+        with self.lock:
+            m, p, A = self.mem, self._need_player(), "DataBuildTown/AuctionData"
+            w = self._p(self._game(), "game", "world")
+            if not self._map() or m.u8(self._p(w, "WorldMgr", "run") + self.o("WorldRunMgr", "mIsRunning")):
+                return False
+            me, done = self.position(), False
+            for b, _, _ in self._subs("MapBuildTownAuction"):
+                town = self._p(b, "MapBuildSubBase", "mainBuild")
+                pts = self._p(town, "MapBuildBase", "points")
+                n = min(max(m.i32(pts + 0x18), 0), 400)
+                at = set(struct.iter_unpack("<ii", m.read(pts + 0x20, n * 8)))
+                if min((max(abs(x - me[0]), abs(y - me[1])) for x, y in at), default=99) > self.AUCTION_NEAR:
+                    continue
+                d = self._p(self._p(town, "MapBuildBase", "buildData"), "DataBuildTown/TownData", "auctionData")
+                if not d or m.u8(d + self.o(A, "isAuction")) or self._auction_open():
+                    continue
+                self._auction_crowd(d, town, at, p)
+                was = m.i32(d + self.o(A, "noticeMonth"))
+                m.w_i32(d + self.o(A, "noticeMonth"), -1000)      # 예고한 지 오래된 것으로 적으면 게임이 바로 시작한다
+                m.write(d + self.o(A, "isNotice"), b"\1")
+                self._invoke("AuctionStart", b)
+                m.w_i32(d + self.o(A, "noticeMonth"), was)
+                if not m.u8(d + self.o(A, "isAuction")):
+                    raise TrainerError("게임이 경매를 시작하지 않았습니다.")
+                done = True
+            return done
+
+    def _auction_open(self):
+        """경매 관련 화면이 떠 있는지"""
+        m = self.mem
+        return any("Auction" in m.string(k) and any(u and m.u64(u + 0x10) for u in self._list(v))
+                   for k, v in self._dict(self._p(self._p(self._game(), "game", "ui"), "UIMgr", "allUI")))
+
+    def _auction_crowd(self, d, town, at, me):
+        """참가자 목록이 비어 있으면 지난 경매의 목록을 다시 쓰고, 그래도 마을에 있는 사람이 적으면 게임의 참가 행동으로 채운다"""
+        m, A = self.mem, "DataBuildTown/AuctionData"
+        f, g = self.o(A, "allUnitsID"), self.o(A, "curUnitsID")
+        new, old = m.u64(d + f), m.u64(d + g)
+        if new and old and g == f + 8 and m.i32(new + 0x18) == 0 and m.i32(old + 0x18) > 0:
+            m.write(d + f, struct.pack("<2Q", old, new))
+            new = old
+        ids = {m.string(x) for x in self._list(new)} if new else set()
+        U, here = "DataUnit/UnitInfoData", {}
+        for k, v in self._dict(self._p(self._p(self._p(self._game(), "game", "world"), "WorldMgr", "unit"), "WorldUnitMgr", "allUnit")):
+            try:
+                i = self._info(v)
+                if v != me and (m.i32(i + self.o(U, "pointX")), m.i32(i + self.o(U, "pointY"))) in at:
+                    here[m.string(k)] = v
+            except TrainerError:
+                pass
+        lack = self.AUCTION_CROWD - len(ids & set(here))
+        for u, v in here.items():
+            if lack <= 0:
+                break
+            if u not in ids:
+                try:
+                    self._action(v, "UnitActionTownAuctionJoin", "AuctionJoin", [("o", town)])
+                    lack -= 1
+                except TrainerError as e:
+                    if "응답하지" in str(e):
+                        raise
+
+    # ---------------- 돌파로 얻은 것 (명우·규칙 영역·신혼·도혼·도심·도종)
+    SOUL, NOT_YET = 5082066, "아직 얻지 않은 것은 고칠 수 없습니다."
+
+    def _conf_rows(self, table):
+        """설정 표의 숫자 필드들과 객체: {번호: (숫자들, 객체)}"""
+        field, cls, _, _, nums, _ = TABLES[table]
+        c = self._p(self._p(self._p(self._game(), "game", "conf"), "ConfMgr", "data"), "ConfMgr/Data", field)
+        fs = [self.o(cls + "Item", f) for f in nums]
+        return {self.mem.i32(x + self.o("ConfBaseItem", "id")): (tuple(self.mem.i32(x + f) for f in fs), x)
+                for x in self._list(self._p(c, cls + "Base", "_allConfList")) if x}
+
+    def _ints(self, lst):
+        n = self.mem.i32(lst + 0x18) if lst else 0
+        return list(struct.unpack("<%di" % n, self.mem.read(self.mem.u64(lst + 0x10) + 0x20, n * 4))) if 0 < n < 100 else []
+
+    def _put_ints(self, lst, v):
+        """개수를 바꾸지 않고 목록의 값만 바꾼다"""
+        if not lst or self.mem.i32(lst + 0x18) != len(v):
+            raise TrainerError("게임이 가진 옵션의 개수가 달라 고치지 않았습니다. 다시 읽어 주세요.")
+        self.mem.write(self.mem.u64(lst + 0x10) + 0x20, struct.pack("<%di" % len(v), *v))
+
+    def _part(self, uid, field):
+        """(인물, 돌파 자료 객체)"""
+        p = self._person(uid)
+        return p, self._p(self._info(p), "DataUnit/UnitInfoData", field)
+
+    def _souls(self, unit):
+        """가방의 도혼: [(고유 번호, (주, 부1, 부2) 속성, 값 배열 주소, 물건)]. 값 배열은 [형식, 아이템 번호, 개수, 주, 부1, 부2, 순도]"""
+        m, P, out = self.mem, "DataProps/PropsData", []
+        for x in self._bag(unit):
+            v = self._p(x, P, "values")
+            if v and 3 + 3 <= m.i32(v + 0x18) < 100:
+                r = struct.unpack("<6i", m.read(v + 0x20, 24))
+                if r[1] == self.SOUL:
+                    out.append((m.string(self._p(x, P, "soleID")), r[3:6], v, x))
+        return out
+
+    def growth(self, uid=""):
+        """돌파로 얻은 것의 지금 상태. 얻지 않은 것은 None (도혼은 가진 것들의 목록)"""
+        with self.lock:
+            m, p, D = self.mem, self._person(uid), "DataUnit/"
+            i = self._info(p)
+            e, f, w, h = (self._p(i, D + "UnitInfoData", k) for k in ("elderData", "fieldSkillData", "reborn", "heart"))
+            get = lambda o, c, k: m.i32(o + self.o(D + c, k)) if o else 0
+            out = dict.fromkeys(("elder", "field", "wing", "heart", "seed"))
+            if get(e, "ElderData", "id"):
+                out["elder"] = (get(e, "ElderData", "id"), get(e, "ElderData", "exp"))
+            t = struct.unpack("<9i", m.read(f + self.o(D + "FieldSkillData", "mainType1"), 36)) if f else (0,)
+            if all(t):
+                out["field"] = t
+            if get(w, "RebornData", "wingManID"):
+                out["wing"] = (get(w, "RebornData", "wingManID"),) + tuple(self._ints(self._p(w, D + "RebornData", k)) for k in ("wingmanEffectList", "wingmanPrefixList", "wingmanPrefixUp"))
+            s = get(h, "TaoistHeart", "state")
+            if s == 2:
+                out["heart"] = (get(h, "TaoistHeart", "confID"), get(h, "TaoistHeart", "heartEffectLevel"))
+            elif s == 1:
+                out["seed"] = (get(h, "TaoistHeart", "confID"),)
+            out["soul"] = [x[:2] for x in self._souls(p)]
+            out["grade"] = self.person_grade(uid) if uid else self.player_grade()
+            return out
+
+    def set_elder(self, uid, elder, level):
+        with self.lock:
+            m, E_ = self.mem, "DataUnit/ElderData"
+            p, d = self._part(uid, "elderData")
+            if not d or not m.i32(d + self.o(E_, "id")):
+                raise TrainerError(self.NOT_YET)
+            lv = {r[1]: r for r, _ in self._conf_rows("elderlv").values() if r[0] == elder}
+            if elder not in self._conf_rows("elder") or level not in lv:
+                raise TrainerError("고를 수 없는 신혼이나 단계입니다.")
+            if lv[level][2] > (self.person_grade(uid) if uid else self.player_grade()):
+                raise TrainerError("그 단계는 경지가 더 높아야 합니다.")
+            exp, top = lv[level][3], lv[level + 1][3] if level + 1 in lv else None
+            now = m.i32(d + self.o(E_, "exp"))
+            m.w_i32(d + self.o(E_, "id"), elder)
+            if not (now >= exp and (top is None or now < top)):      # 단계가 그대로면 모아 둔 경험치를 남긴다
+                m.w_i32(d + self.o(E_, "exp"), exp)
+            if not uid:
+                self._invoke("ApplyEquip", p)      # 신혼 경험치를 올릴 때 게임이 부르는 것과 같은 효과 갱신. NPC에게는 게임도 부르지 않는다
+
+    def set_field(self, uid, types):
+        with self.lock:
+            m, F = self.mem, "DataUnit/FieldSkillData"
+            p, d = self._part(uid, "fieldSkillData")
+            at = d + self.o(F, "mainType1")
+            old = struct.unpack("<9i", m.read(at, 36)) if d else (0,)
+            if not all(old):
+                raise TrainerError(self.NOT_YET)
+            add = {r[0]: r[1] for r, _ in self._conf_rows("fielditem").values()}
+            if len(types) != 9 or any(t not in add for t in types):
+                raise TrainerError("고를 수 없는 속성입니다.")
+            dyn = self._p(self._p(self._p(p, "WorldUnitBase", "data"), "WorldUnitData", "dynUnitData"), "WorldUnitDynData", "dpMax")
+            box, h = self._invoke("DynBase", dyn, pin=True)
+            try:
+                top = m.i32(box + 0x10)
+            finally:
+                self._free([h])
+            m.write(at, struct.pack("<9i", *types))
+            diff = sum(add[t] for t in types) - sum(add.get(t, 0) for t in old)
+            if diff:      # 도력 최대치는 속성마다 정해진 값의 합이다
+                self._invoke("DynSet", dyn, [("i", max(top + diff, 0))])
+                m.w_i32(d + self.o(F, "dp"), max(top + diff, 0))
+
+    def set_wing(self, uid, wing, effects, prefixes, ups):
+        """ups: 강화한 접두 번호들 (접두마다 두 번까지)"""
+        with self.lock:
+            m, R = self.mem, "DataUnit/RebornData"
+            _, d = self._part(uid, "reborn")
+            old = m.i32(d + self.o(R, "wingManID")) if d else 0
+            if not old:
+                raise TrainerError(self.NOT_YET)
+            fix = {i for i, (r, _) in self._conf_rows("wingfix").items() if r[0] == wing}
+            if wing not in self._conf_rows("wing") or wing != old and not fix or any(x not in self._conf_rows("wingeff") for x in effects):
+                raise TrainerError("고를 수 없는 명우나 효과입니다.")
+            if len(set(prefixes)) != len(prefixes) or not set(prefixes) <= fix:
+                raise TrainerError("접두는 그 명우의 것 가운데 서로 다른 것으로 골라 주세요.")
+            if not set(ups) <= set(prefixes) or any(ups.count(x) > 2 for x in ups):
+                raise TrainerError("강화는 고른 접두마다 두 번까지입니다.")
+            le, lp, lu = (self._p(d, R, k) for k in ("wingmanEffectList", "wingmanPrefixList", "wingmanPrefixUp"))
+            if len(self._ints(lp)) != len(prefixes):
+                raise TrainerError("게임이 가진 옵션의 개수가 달라 고치지 않았습니다. 다시 읽어 주세요.")
+            self._put_ints(le, effects)
+            if prefixes:
+                self._put_ints(lp, prefixes)
+            m.w_i32(d + self.o(R, "wingManID"), wing)
+            if self._ints(lu) != list(ups):
+                if lu:
+                    m.w_i32(lu + 0x18, 0)
+                for x in ups:
+                    self._invoke("WingUp", d, [("i", x)])
+
+    def set_heart(self, uid, conf, level):
+        """도심의 종류와 상태를 바꾼다. 이전 도심의 효과 운명은 게임 함수로 지우고 새 것을 붙인다"""
+        with self.lock:
+            m, T = self.mem, "DataUnit/TaoistHeart"
+            p, d = self._part(uid, "heart")
+            if not d or m.i32(d + self.o(T, "state")) != 2:
+                raise TrainerError(self.NOT_YET)
+            rows = self._conf_rows("heart")
+            if conf not in rows or (conf, level) not in {r[:2] for r, _ in self._conf_rows("heartfx").values()}:
+                raise TrainerError("고를 수 없는 도심이나 상태입니다.")
+            at = {k: d + self.o(T, k) for k in ("confID", "seedNeed", "heroesSkillGroupID", "heartEffectLevel")}
+            old = {k: m.i32(a) for k, a in at.items()}
+            if (conf, level) == (old["confID"], old["heartEffectLevel"]):
+                return
+            if conf != old["confID"]:
+                self._invoke("HeartClear", d, [("o", p), ("i", old["confID"])])
+                m.w_i32(at["confID"], conf)
+                m.w_i32(at["seedNeed"], rows[conf][0][0])
+                g = self._p(rows[conf][1], "ConfTaoistHeartItem", "skillGroup")
+                n = m.i32(g + 0x18) if g else 0
+                g = struct.unpack("<%di" % n, m.read(g + 0x20, n * 4)) if 0 < n < 200 else ()
+                if g and old["heroesSkillGroupID"] not in g:
+                    m.w_i32(at["heroesSkillGroupID"], g[0])
+            try:
+                self._invoke("HeartLevel", d, [("o", p), ("i", level)])
+            except TrainerError:
+                if conf != old["confID"] and m.alive():      # 중간에 거부되면 원래 도심으로 되돌린다
+                    for k, a in at.items():
+                        m.w_i32(a, old[k])
+                    self._invoke("HeartLevel", d, [("o", p), ("i", old["heartEffectLevel"])])
+                raise
+            if conf != old["confID"]:
+                self._invoke("HeartSkill", d, [("o", p)])
+
+    def set_seed(self, uid, conf):
+        with self.lock:
+            m, T = self.mem, "DataUnit/TaoistHeart"
+            _, d = self._part(uid, "heart")
+            if not d or m.i32(d + self.o(T, "state")) != 1:
+                raise TrainerError(self.NOT_YET)
+            if conf not in self._conf_rows("doseed"):
+                raise TrainerError("고를 수 없는 도종입니다.")
+            m.w_i32(d + self.o(T, "confID"), conf)
+
+    def set_soul(self, uid, sole, types):
+        with self.lock:
+            if len(types) != 3 or any(t not in {r[0] for r, _ in self._conf_rows("fielditem").values()} for t in types):
+                raise TrainerError("고를 수 없는 속성입니다.")
+            v, x = next((x[2:] for x in self._souls(self._person(uid)) if x[0] == sole), (0, 0))
+            if not v:
+                raise TrainerError("그 도혼이 가방에 없습니다. 다시 읽어 주세요.")
+            self.mem.write(v + 0x20 + 3 * 4, struct.pack("<3i", *types))
+            self.mem.write(x + self.o("DataProps/PropsData", "initValuesHashIndex"), b"\0")      # 값이 바뀌었으니 게임이 비교용 값을 다시 계산하게 한다
 
     def open_storage(self):
         with self.lock:
@@ -2901,6 +3816,176 @@ class Engine:
                 out[i] = (text.get(r["qualityName"], ""), v)
         return out
 
+    def _needs(self, rows, text, items):
+        """돌파마다 필요한 재료: [((경지, 단계), 이름, [(필요 수, [같은 재료의 등급별 아이템 ID (높은 등급부터)], …)])]. 필요 수는 묶음 안에서 서로 다른 것을 몇 개 넣는지"""
+        have = {r[0]: (r[1], r[4][0]) for r in items}
+
+        def group(ids, n):
+            fam = {}
+            for x in dict.fromkeys(ids):
+                if x in have:
+                    fam.setdefault((x // 10, re.sub(r"^\d품 ", "", have[x][0])), []).append(x)
+            return (n, [sorted(v, key=lambda x: -have[x][1]) for v in fam.values()])
+        out = []
+        for i, r in sorted(rows.items(), key=lambda v: (v[1]["grade"], v[1]["phase"], v[0])):
+            nums = lambda f: [int(x) for x in re.findall(r"\d+", r[f] or "")]
+            g = [group(nums("itemShowA"), max(r["growItemNum"], 1)), group(nums("itemShowB"), r["materialsNum"]) if r["materialsNum"] > 0 else (0, [])]
+            more = [group([x], 1) for x in BREAK_MORE.get((r["grade"], r["phase"]), ())]
+            v = ((r["grade"], r["phase"]), text.get(r["qualityName"], ""), [x for x in g + more if x[1]])
+            if v[2] and v not in out:      # 등선은 같은 줄이 네 번 적혀 있다
+                out.append(v)
+        return out
+
+    def _crafts(self, cd, rows, out):
+        """법보 제조법: craft {법보: 연기보·재료}, mats {재료 종류: [아이템]}, from {재료: 괴물이 떨어뜨리는 지역들}, mine {재료: 채광하는 지역들}, valley [운유곡에서 나오는 재료], fire [진화], kind {종류 번호: 이름}"""
+        m, kinds = self.mem, {}
+        try:
+            oi, ot = self.o("ConfBaseItem", "id"), self.o("ConfArtifactShapeMaterialItem", "materialType")
+            for x in self._list(self._p(self._p(cd, "ConfMgr/Data", "artifactShapeMaterial"), "ConfArtifactShapeMaterialBase", "_allConfList")):
+                a = m.u64(x + ot) if x else 0
+                n = m.i32(a + 0x18) if a else 0
+                if 0 < n < 20:
+                    kinds[m.i32(x + oi)] = struct.unpack("<%di" % n, m.read(a + 0x20, n * 4))
+        except TrainerError as e:
+            self.log("법보 제조법을 읽지 못했습니다: %s" % e)
+        craft = {r["shape"]: {"book": i, "bas": r["basEqp"], "core": r["coreMaterialID"], "rare": r["rareMaterial"], "rareMax": r["rareNumMax"], "num": r["materialNum"], "kinds": kinds[i]} for i, r in rows.items() if i in kinds}
+        used, mats, came, mine, valley = {k for v in craft.values() for k in v["kinds"]}, {}, {}, {}, []
+        for r in out["items"]:
+            if r[4][1] == 5 and r[4][2] in used:
+                mats.setdefault(r[4][2], []).append(r[0])
+                at = [a for a, n in self.guide["area"].items() if n and n in r[2]]
+                if "채광" in r[2]:
+                    mine[r[0]] = at
+                elif "얻을 수 있" in r[2]:
+                    came[r[0]] = at
+                if "운유곡" in r[2]:
+                    valley.append(r[0])
+        return {"craft": craft, "mats": mats, "from": came, "mine": mine, "valley": valley, "fire": sorted(r[0] for r in out["items"] if r[4][1:3] == (5, 522)), "kind": {r[0]: r[1] for r in out["itype"] if r[0] in used}}
+
+    def guide_world(self, uid=""):
+        """육성 도우미가 쓰는 지금의 지도: 주인공 위치, 사냥터 칸, 지도 사건, 마을·종문 가게의 재고, 고른 인물의 경지와 가방"""
+        with self.lock:
+            unit = self._need_player() if not uid else self._person(uid)
+            names = {r[2:4]: r[:2] for r in self.places()}
+            m, data = self.mem, self._p(self._game(), "game", "data")
+            gr, mp = (m.u64(self._p(data, "DataMgr", f) + 0x18) for f in ("dataGrid", "dataMap"))
+            oa, od = (self.o("DataGrid/GridData", f) for f in ("areaBaseID", "decorateID"))
+            area, grounds = {}, {}
+            for k, v in self._dict(self._p(gr, "DataGrid/Grid", "allGrid")):
+                at = (k & 0xFFFFFFFF) % 10000, (k & 0xFFFFFFFF) // 10000      # 칸 번호 = 세로 * 10000 + 가로
+                area[at] = m.i32(v + oa)
+                kind = GROUNDS.get(m.i32(v + od) // 10)
+                if kind:
+                    grounds.setdefault((area[at], kind), []).append(at)
+            events, E = [], "DataMap/EventData"
+            for _, v in self._dict(self._p(mp, "DataMap/Map", "allGridEventID")):
+                if m.u64(v) == self.klass[E]:
+                    at = struct.unpack("<ii", m.read(v + self.o(E, "originPoint"), 8))
+                    n = m.i32(v + self.o(E, "id"))      # 1001~1014는 1101~1114와 같은 대요수의 다른 사건 번호
+                    events.append((m.string(self._p(v, E, "soleID")), n + 100 if 1001 <= n <= 1014 else n) + at + (area.get(at, 0),))
+            shops, mine = [], None      # 주인공이 가입한 종문
+            if ("DataUnit/UnitInfoData", "schoolID") in self.off:
+                v = m.u64(self._info(self._need_player()) + self.off["DataUnit/UnitInfoData", "schoolID"])
+                mine = m.string(v) if v else ""
+            for sid, b in self._dict(self._p(self._p(self._p(self._game(), "game", "world"), "WorldMgr", "build"), "WorldBuildMgr", "allBuildInID")):
+                pts = self._p(b, "MapBuildBase", "points") if m.u64(b) in (self.klass["MapBuildTown"], self.klass["MapBuildSchool"]) else 0
+                if not pts or m.i32(pts + 0x18) <= 0:
+                    continue
+                at = struct.unpack("<ii", m.read(pts + 0x20, 8))
+                s = {"name": names.get(at, ("(이름 없음)", ""))[0], "x": at[0], "y": at[1], "area": area.get(at, 0), "big": False, "market": None, "factory": None, "shapes": None, "store": None,
+                     "mine": m.u64(b) != self.klass["MapBuildSchool"] or mine is None or m.string(sid) == mine}
+                if m.u64(b) == self.klass["MapBuildTown"]:      # 첫 값이 1이면 대도시
+                    d = self._p(b, "MapBuildTown", "buildTownData")
+                    v = self._p(d, "BuildDataBase", "values") if d else 0
+                    s["big"] = bool(v and m.i32(v + 0x18) > 0 and m.string(m.u64(v + 0x20)) == "1")
+                sub = self._p(b, "MapBuildBase", "allBuildSub")
+                for _, x in self._dict(sub) if sub else ():
+                    for c, key in (("MapBuildTownMarket", "market"), ("MapBuildTownFactory", "factory"), ("MapBuildSchoolStore", "store")):
+                        if m.u64(x) != self.klass[c]:
+                            continue
+                        d, s[key] = self._p(x, c, "data"), set()      # 아직 한 번도 채워지지 않은 가게는 비어 있다
+                        if d and key != "store":
+                            s[key] = set(self._ints(self._p(d, c + "/Data", "props")))
+                            if key == "factory" and (c + "/Data", "shapeProps") in self.off:      # 연기보는 따로 진열한다
+                                v = m.u64(d + self.off[c + "/Data", "shapeProps"])
+                                s["shapes"] = set(self._ints(v)) if v else set()
+                        elif d:
+                            s[key] = {self.shelf.get(k, 0) for k, n in self._int_dict(self._p(d, c + "/Data", "itemsStore")) if n > 0} | {k for k, n in self._int_dict(self._p(d, c + "/Data", "itemsStock")) if n > 0}
+                shops.append(s)
+            bag, P = {}, "DataProps/PropsData"
+            for x in self._bag(unit):
+                v = self._p(x, P, "values")
+                if v and m.i32(v + 0x18) >= 3:
+                    kind, pid, n = struct.unpack("<3i", m.read(v + 0x20, 12))
+                    if kind == 1 and n > 0:
+                        bag[pid] = bag.get(pid, 0) + n
+            pr = self._p(self._info(unit), "DataUnit/UnitInfoData", "propertyData")
+            gid = m.i32(pr + self.o("DataUnit/PropertyData", "gradeID"))
+            return {"me": self.position(), "at": self.phases.get(gid, (1, 1)), "realm": self.grades.get(gid, (1, ""))[1], "grounds": grounds, "events": events, "shops": shops, "bag": bag,
+                    "steps": {v: area.get(v, 0) for v in [x[3:] for _, s in STEPS.values() for x in s] + list(KING_AT.values()) + [v[1:] for v in CORES.values()]}, **self._finals(unit, uid)}
+
+    def _finals(self, unit, uid):
+        """운명과 장비의 효과까지 더한 자질과 집중력 최대치. 게임은 약을 쓸 때 이 값으로 검사한다"""
+        out = self.read_attrs(uid)
+        dyn = self._p(self._p(unit, "WorldUnitBase", "data"), "WorldUnitData", "dynUnitData")
+        at = [(k, self.mem.u64(dyn + self.off[("WorldUnitDynData", k)])) for k in [*BASIS.values(), "spMax"] if ("WorldUnitDynData", k) in self.off] if dyn else []
+        at = [x for x in at if x[1]]
+        if "DynValue" not in self.minfo or not at:
+            return {"attrs": out, "sp": 0}
+        d = self.buf + OFF_DATA + 0x100
+        self.mem.write(d, b"\0" * 0x300)
+        res = self._pin([(self.export("il2cpp_runtime_invoke"), self.minfo["DynValue"], p, d, d + 0x200) for _, p in at])
+        try:
+            if self.mem.u64(d + 0x200) or not all(x[0] for x in res):
+                raise TrainerError("자질을 읽지 못했습니다.")
+            out.update({k: self.mem.i32(x[0] + 0x10) for (k, _), x in zip(at, res)})
+        finally:
+            self._free([x[1] for x in res])
+        return {"attrs": out, "sp": out.pop("spMax", 0)}
+
+    def teleport_near(self, x, y):
+        """순간이동. 바다처럼 게임이 막아 둔 칸이면 가장 가까운 갈 수 있는 칸으로 간다. 반환: 도착한 칸"""
+        with self.lock:
+            try:
+                self.teleport(x, y)
+                return x, y
+            except TrainerError as e:
+                why = e
+            gr = self.mem.u64(self._p(self._p(self._game(), "game", "data"), "DataMgr", "dataGrid") + 0x18)
+            block, near = self.o("DataGrid/GridData", "_isBlock"), []
+            for k, v in self._dict(self._p(gr, "DataGrid/Grid", "allGrid")):
+                a, b = (k & 0xFFFFFFFF) % 10000, (k & 0xFFFFFFFF) // 10000
+                far = max(abs(a - x), abs(b - y))
+                if 0 < far <= 30:
+                    near.append((far, abs(a - x) + abs(b - y), a, b, v))
+            tries = 0
+            for _, _, a, b, v in sorted(near):
+                if self.mem.read(v + block, 1)[0]:
+                    continue
+                try:
+                    self.teleport(a, b)
+                    return a, b
+                except TrainerError:
+                    tries += 1
+                    if tries >= 8:
+                        break
+            raise why
+
+    def event_point(self, sole):
+        """지도 사건의 지금 위치. 사라졌으면 오류"""
+        with self.lock:
+            m, E = self.mem, "DataMap/EventData"
+            mp = m.u64(self._p(self._p(self._game(), "game", "data"), "DataMgr", "dataMap") + 0x18)
+            for _, v in self._dict(self._p(mp, "DataMap/Map", "allGridEventID")):
+                if m.u64(v) == self.klass[E] and m.string(self._p(v, E, "soleID")) == sole:
+                    return struct.unpack("<ii", m.read(v + self.o(E, "originPoint"), 8))
+            raise TrainerError("그 대요수는 이미 사라졌습니다. 새로고침을 눌러 주세요.")
+
+    def _int_dict(self, d):
+        """Dictionary<int, int>: 항목 = hash, next, key, value (16바이트)"""
+        ent, cnt = (self.mem.u64(d + 0x18), self.mem.i32(d + 0x20)) if d else (0, 0)
+        return [(k, v) for h, _, k, v in struct.iter_unpack("<4i", self.mem.read(ent + 0x20, cnt * 16)) if h >= 0] if ent and 0 < cnt < 100000 else []
+
     def load_names(self, progress=lambda s: None):
         """게임에 로드된 목록(모드 포함)을 한국어로 읽는다.
         반환: {표: [(id, 이름, 설명, 이름 키, 숫자 필드들)]}. 숫자 필드는 TABLES에 적은 순서이고, 아이템은 맨 뒤에 경지와 효과 글이 붙는다.
@@ -2924,7 +4009,7 @@ class Engine:
                     r = m.read(x, size)
                     s = [m.string(struct.unpack_from("<Q", r, f)[0]) if f is not None else "" for f in fs[:2]]
                     i = struct.unpack_from("<i", r, oi)[0]
-                    rows[i] = (i, s[0], s[1], tuple(m.string(struct.unpack_from("<Q", r, f)[0]) if n == "basType" else struct.unpack_from("<i", r, f)[0]
+                    rows[i] = (i, s[0], s[1], tuple(m.string(struct.unpack_from("<Q", r, f)[0]) if n == "basType" and t in ("skill", "step", "ability") else struct.unpack_from("<i", r, f)[0]
                                                       for n, f in zip(nums, fs[2:])))   # 같은 ID는 나중(모드) 것이 우선
             except TrainerError as e:
                 if t in ("items", "lucks"):
@@ -2932,10 +4017,22 @@ class Engine:
                 self.log("게임 데이터 일부(%s)를 읽지 못했습니다: %s" % (t, e))
             raw_t[t] = list(rows.values())
         want = {k for rs in raw_t.values() for r in rs for k in r[1:3] if k}
+        steps, self.hidden = [], set()      # hidden: 게임이 인물 화면에 보여 주지 않는 운명
+        try:
+            steps = [k for k, _ in self._mastery()]
+            f = self.o("ConfRoleCreateFeatureItem", "conceal")
+            self.hidden = {i for i, (_, x) in self._conf_rows("lucks").items() if m.i32(x + f)}
+        except TrainerError as e:
+            self.log("숙련도와 운명의 표시 정보를 읽지 못했습니다: %s" % e)
+        want.update(steps)
         progress("한국어 이름을 읽는 중...")
         text, addr = {}, {}
         okr, och, oen = (self.o("ConfLocalTextItem", f) for f in ("kr", "ch", "en"))
         sz = max(okr, och, oen) + 8
+
+        beasts = {"fortuitous_event_name%d" % n: n for v in (BEASTS, KINGS) for n in v.values()}
+        beasts.update({"fortuitous_event_name%d" % v[0]: v[0] for v in CORES.values()})
+        beasts.update({"fortuitous_event_name%d" % n: n for v in ROAMERS.values() for n in v})
 
         def read(key):
             try:
@@ -2953,8 +4050,9 @@ class Engine:
             except TrainerError:
                 continue
             addr[key] = v
-            if key in want or key.startswith(("s_", "modEffectType1Name_", "role_grade_grow_", "ability_name_last")):
+            if key in want or key.startswith(("s_", "modEffectType1Name_", "role_grade_grow_", "ability_name_last", "item_output_desc", "areaName", "building1001Name")) or key in beasts:
                 read(key)
+        raw = {k: s for k, s in text.items() if k.startswith("item_output_desc")}
         # 글 속의 다른 글 {#areaName7}을 그 글로 바꾼다
         ref = re.compile(r"\{#(\w+)\}")
         for key, s in list(text.items()):
@@ -2983,12 +4081,39 @@ class Engine:
         v.scale = {(r["group"], r["grade"], r["color"]): r["scale"] for r in tables["battleValueScale"].values()}
         v.terms = {k: re.sub(r"</?[A-Za-z#][^<>]{0,60}>", "", x) for k, x in text.items() if k.startswith("s_")}
         self.values = v
+        self.steps = {k: text[k] for k in steps if k in text}      # 숙련도 단계의 이름
         eff = self._effects(tables, text, out["items"], {r[0]: r[1] for r in out["lucks"] if r[1] != "(이름 없음)"})
         out["items"] = [r[:2] + (v.text(r[2], r[4][3], r[4][0]), r[3], r[4] + (eff.get(r[0], ""),)) for r in out["items"]]
         br = self._breaks(tables["roleGrade"], text, out["items"])
+        num = lambda head: {int(k[len(head):]): x for k, x in text.items() if k.startswith(head) and k[len(head):].isdigit()}
+        self.shelf = {i: r["item"] for i, r in tables["schoolStore"].items()}      # 취보선루 진열 번호 -> 아이템
+        self.phases = {i: (r["grade"], r["phase"]) for i, r in tables["roleGrade"].items()}
+        zero = lambda s: "" if s in (None, "", "0") else s
+        self.guide = {"grade": dict(self.grade_names), "use": {i: (zero(r["basType"]), r["basRequire"], 0 if r["useIgnoreGrade"] == 1 else r["grade"]) for i, r in tables["itemPill"].items()},
+                      "sp": {r["grade"]: r["spRequire"] for r in tables["itemPillSpRequire"].values()}, "text": {i: raw[r["desc"]] for i, r in tables["fateGradeRequire"].items() if r["desc"] in raw}, "area": num("areaName"), "ground": num("building1001Name"),
+                      "beast": {n: text[k] for k, n in beasts.items() if text.get(k)}, "needs": self._needs(tables["roleGrade"], text, out["items"]),
+                      "recipe": {int(r[k]): i for i, r in tables["makePillFormula"].items() for k in ("pill" + x for x in "ABCDEF") if (r[k] or "").isdigit() and r[k] != "0"}}
+        ints = lambda x: [int(k) for k in re.findall(r"\d+", x or "") if int(k)]
+        self.guide["brew"] = {i: (r["basPil"], list(zip(ints(r["herbalRequier"]), ints(r["herbalRequierCount"])))) for i, r in tables["makePillFormula"].items() if ints(r["herbalRequier"])}
+        self.guide["pot"] = {i: (r["basRequire"], r["siteNum"]) for i, r in tables["makePillFurnace"].items() if 6061000 < i < 6062000}
+        self.guide["herb"] = {r["item"]: (i, r["basHerb"], [k for k in range(1, 14) if r["weight%d" % k] > 0]) for i, r in tables["worldBlockHerb"].items() if r["item"]}
+        ids = set(self.guide["pot"]) | {i for i in self.guide["brew"]} | {h for _, v in self.guide["brew"].values() for h, _ in v}
+        ids |= {v[0] for h, v in self.guide["herb"].items() if h in ids}
+        self.guide.update(self._crafts(cd, tables["artifactShapeMaterial"], out))
+        ids |= {k for v in self.guide["craft"].values() for k in (v["core"], v["rare"], v["book"])} | set(self.guide["fire"]) | {k for v in self.guide["mats"].values() for k in v}
+        self.guide["item"] = {r[0]: r[1] for r in out["items"] if r[0] in ids}
         out["grade"] = [r[:4] + (r[4] + br.get(r[0], ("", ())),) for r in out["grade"]]
         # 금색(天) 운명은 등급 숫자가 적색과 같은 6이고 그룹 50으로만 구분된다. 트레이너에서는 7등급으로 둔다
         out["lucks"] = [r[:4] + ((r[4][0], 7 if r[4][0] == 1 and r[4][2] == 50 else r[4][1]),) for r in out["lucks"]]
         lk = {r[0]: r for r in out["lucks"]}
         out["fate"] = [lk[r[0]][:4] + (r[4],) for r in out["fate"] if r[0] in lk]
+        try:      # 도심 종류마다 연결된 전용 역천개명의 번호를 숫자 필드 뒤에 붙인다
+            own = {}
+            for i, (_, x) in self._conf_rows("heart").items():
+                a = self._p(x, "ConfTaoistHeartItem", "heartSkills")
+                n = m.i32(a + 0x18) if a else 0
+                own[i] = tuple(k for k in struct.unpack("<%di" % n, m.read(a + 0x20, n * 4)) if k in lk) if 0 < n < 50 else ()
+            out["heart"] = [r[:4] + (r[4] + (own.get(r[0], ()),),) for r in out["heart"]]
+        except TrainerError as e:
+            self.log("도심의 역천개명을 읽지 못했습니다: %s" % e)
         return out
