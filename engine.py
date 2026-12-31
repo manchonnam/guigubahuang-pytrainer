@@ -531,6 +531,7 @@ METHODS.update({
     "MartialDesc": ("UIMartialInfoTool", "GetDesc", 1), "Study": ("DataUnit/UnitInfoData", "StudyActionMartialProp", 1),
     "NewLuck": ("DataUnit/LuckData", ".ctor", 0), "CreateLuck": ("WorldUnitBase", "CreateLuck", 1),
 })
+METHODS["Tip"] = ("UITipItem", "AddTip", 2)      # 게임 화면에 잠깐 뜨는 안내 글
 METHODS["PotOwned"] = ("DevilDemonMgr", "IsOpenDevilDemon", 0)
 METHODS["PotUsable"] = ("DevilDemonMgr", "IsCanUse", 0)
 METHODS["EyeUsable"] = ("DataWorld/World/GodEyeData", "IsCanUse", 0)
@@ -765,6 +766,8 @@ for _c, _f in {
     "DataUnit/TaoistHeart": ["confID", "state", "heroesSkillGroupID", "seedNeed", "heartEffectLevel", "heartEffectHP"],
 }.items():
     OPT_FIELDS.setdefault(_c, []).extend(x for x in _f if x not in OPT_FIELDS.get(_c, []))
+OPT_FIELDS["WorldRunMgr"].append("roundDayMax")
+OPT_FIELDS["DataWorld/World"].append("worldDay")
 OPT_FIELDS["DataMgr"].append("dataGloble")
 # 육성 도우미: 사냥터·지도 사건·가게 재고
 OPT_FIELDS.update({"DataGrid/GridData": ["areaBaseID", "decorateID", "_isBlock"], "DataMap/EventData": ["soleID", "id", "originPoint"], "MapBuildTown": ["buildTownData"], "BuildDataBase": ["values"],
@@ -911,17 +914,17 @@ def _offer(what, locked, where):
     return what + (": %s (이 종문에 가입해야 구입)" if locked else ": %s에서 판매 중") % where
 
 
-def _brew_spots(i, guide, world):
-    """단약에 아직 없는 것(단방, 단로, 약재)을 살 수 있는 곳. 종류마다 두 곳까지"""
+def _brew_spots(i, guide, world, near=2):
+    """단약에 아직 없는 것(단방, 단로, 약재)을 살 수 있는 곳. near: 종류마다 몇 곳까지"""
     rid, _, _, pots, herbs = _brew_need(i, guide, world)
     out, name = [], lambda k: guide["item"].get(k, "?")
 
-    def put(what, ids, most=2):
+    def put(what, ids, most=near):
         hit = _sold(ids, world)
         for locked, _, b, where, k in hit[:most]:
             out.append((b["name"], _offer(what(k), locked, where), b["area"], b["x"], b["y"], ""))
         return hit and not hit[0][0]
-    for _, _, b, where, _ in _sold([rid], world)[:2]:      # 단방을 파는 공방은 정련도 대신 해 준다
+    for _, _, b, where, _ in _sold([rid], world)[:near]:      # 단방을 파는 공방은 정련도 대신 해 준다
         if where == "공방":
             out.append((b["name"], "공방에서 단방 판매, 대리 정련", b["area"], b["x"], b["y"], ""))
         elif not world["bag"].get(rid):
@@ -936,7 +939,7 @@ def _brew_spots(i, guide, world):
             if not world["bag"].get(book[0]):
                 put(lambda k: name(k), [book[0]], 1)
         elif h != i:
-            out.extend((r[0], "약재 %s: %s" % (name(h), r[1])) + r[2:] for r in guide_spots(h, guide, world)[:2])
+            out.extend((r[0], "약재 %s: %s" % (name(h), r[1])) + r[2:] for r in guide_spots(h, guide, world)[:near])
     return out
 
 
@@ -1037,7 +1040,14 @@ def _craft_spots(i, guide, world):
 
 
 def guide_spots(i, guide, world):
-    """아이템 하나를 구할 수 있는 곳: [(장소, 할 일, 지역 번호, x, y, 사건 고유 번호)]. 지금 바로 되는 곳부터, 그 안에서는 가까운 곳부터"""
+    """아이템 하나를 구할 수 있는 곳: [(장소, 할 일, 지역 번호, x, y, 사건 고유 번호)]. 지금 바로 되는 곳부터, 그 안에서는 가까운 곳부터.
+    게임이 막아 둔 산·바다 안에 나타나 갈 수 없는 대요수는 맨 뒤로 보낸다"""
+    note, rows = "갈 수 없는 산·바다 안에 있음", _all_spots(i, guide, world)
+    far = [r for r in rows if r[5] and r[5] in world.get("stuck", ())]
+    return [r for r in rows if r not in far] + [r if note in r[1] else (r[0], "%s (%s)" % (r[1], note)) + r[2:] for r in far]
+
+
+def _all_spots(i, guide, world):
     if i in guide.get("craft", {}):
         return _craft_spots(i, guide, world)
     raw, me = guide_text(i, guide), world["me"]
@@ -1121,7 +1131,94 @@ def guide_spots(i, guide, world):
 
 def guide_ready(rows):
     """지금 바로 구할 수 있는 곳이 있는지"""
-    return any("지금 없음" not in r[1] and "재고 없음" not in r[1] and "가입해야" not in r[1] for r in rows)
+    return any("지금 없음" not in r[1] and "재고 없음" not in r[1] and "가입해야" not in r[1] and "갈 수 없는" not in r[1] for r in rows)
+
+
+def guide_tasks(name, ids, guide, world):
+    """재료 하나를 얻으려면 들러야 하는 일들: [(이름, 지금 갈 수 있는 곳들, 지금은 안 되는 곳들, 다른 일을 끝낸 뒤인지)]. ids: 등급만 다른 같은 재료"""
+    def cut(rows):
+        now = [r for r in rows if guide_ready([r])]
+        direct = [r for r in now if "합성" not in r[1]]      # 조각이 없으면 헛걸음이라 합성은 다른 곳이 없을 때만
+        return direct or now, [r for r in rows if not guide_ready([r])]
+    if ids[0] in STEPS and STEPS[ids[0]][1]:      # 조건을 채워 나타난 곳만 갈 수 있다
+        rows = guide_spots(ids[0], guide, world)
+        live = [r for r in rows if r[5]][:1]
+        return [(name, live, [] if live else [(r[0], "지금 없음, 조건을 채우면 나타남: " + r[1]) + r[2:] for r in rows[:1]], False)]
+    pill = next((i for i in ids if guide["recipe"].get(i, 0) in guide.get("brew", {})), None)
+    if pill is None:
+        return [(name, *cut(list(dict.fromkeys(r for i in ids for r in guide_spots(i, guide, world)))), False)]
+    parts, make = {}, []
+    for r in _brew_spots(pill, guide, world, 99):
+        what, sep, how = r[1].partition(": ")
+        if sep:
+            parts.setdefault(what, []).append((r[0], how) + r[2:])
+        else:
+            make.append(r)
+    out = [("%s %s" % (name, k), *cut(v), False) for k, v in parts.items() if not make or not k.startswith(("단로", "단방"))]      # 공방에 맡기면 단로와 단방은 필요 없다
+    for h, n, have in _brew_need(pill, guide, world)[4]:
+        k = "약재 " + guide["item"].get(h, "?")
+        if have < n and k not in parts:
+            out.append(("%s %s" % (name, k), [], [], False))
+    return out + ([(name, *cut(make), True)] if make else [])
+
+
+def guide_route(needs, guide, world, been=()):
+    """부족한 재료를 모두 도는 순서. needs: [(더 구할 가짓수, [(이름, 아이템 ID들)])], been: 이미 들른 일의 이름들.
+
+    반환: (갈 곳들, 지금 구할 곳이 없는 이름들). 갈 곳 = (장소, 할 일, 지역, x, y, 사건 고유 번호, 거기서 하는 일의 이름들, 상태). 상태: go 갈 곳, been 다녀온 곳, later 지금은 안 되는 곳"""
+    far = lambda a, r: max(abs(r[3] - a[0]), abs(r[4] - a[1]))
+    me, todo, tail, lost = world["me"], [], [], []
+    for left, items in needs:
+        cost = []
+        for n, (name, ids) in enumerate(items):
+            t = guide_tasks(name, ids, guide, world)
+            cost.append(((sum(not x[1] for x in t), len(t), sum(min(far(me, r) for r in x[1]) for x in t if x[1]), n), t))
+        for _, t in sorted(cost, key=lambda x: x[0])[:left]:      # 여러 가지 가운데 고르는 것이면 지금 구하기 쉬운 것부터
+            stuck = any(not x[1] for x in t if not x[3])
+            for name, now, later, last in t:
+                if now and name in been:
+                    tail.append((0, name, min(now, key=lambda r: far(me, r))))
+                elif now and not (last and stuck):
+                    todo.append((name, now, last, id(t)))
+                elif now or later:
+                    r = min(now or later, key=lambda r: far(me, r))
+                    tail.append((1, name, (r[0], "지금 없는 약재를 모은 뒤 " + r[1]) + r[2:] if now else r))
+                else:
+                    lost.append(name)
+    stops, at = [], me
+    while todo:
+        spots = {}
+        for t in todo:
+            if t[2] and any(o[3] == t[3] and not o[2] for o in todo):      # 맡겨 만드는 것은 약재를 다 모은 뒤
+                continue
+            for r in {(r[3], r[4]): r for r in reversed(t[1])}.values():
+                spots.setdefault((r[3], r[4]), []).append((t, r))
+        xy, hit = min(spots.items(), key=lambda x: (far(at, x[1][0][1]) / len(x[1]), -len(x[1]), x[0]))      # 가깝고, 한 번에 많이 구하는 곳
+        todo = [t for t in todo if not any(t is x for x, _ in hit)]
+        got = [(t[0], r) for t, r in hit]
+        if stops and stops[-1][0] == xy:
+            stops[-1][1].extend(got)
+        else:
+            stops.append((xy, got))
+        at = xy
+    rows = [("·".join(dict.fromkeys(r[0] for _, r in got)), ", ".join("%s (%s)" % (n, r[1]) for n, r in got), got[0][1][2], *xy, next((r[5] for _, r in got if r[5]), ""), tuple(n for n, _ in got), "go") for xy, got in stops]
+    return rows + [(r[0], "%s (%s)" % (n, r[1])) + r[2:6] + ((n,), "later" if k else "been") for k, n, r in sorted(tail, key=lambda x: x[0])], lost
+
+
+def guide_news(needs, guide, old, new):
+    """달이 바뀌어 새로 구할 수 있게 된 것: [(이름, 갈 곳)]. 새로 나타난 대요수·사건과, 지난달에는 파는 곳이 없던 재료만 고른다"""
+    was, out = dict(new, events=old["events"], stuck=old.get("stuck", ()), shops=old["shops"]), []
+    for _, items in needs:
+        for name, ids in items:
+            before = {}
+            for n, now, _, _ in guide_tasks(name, ids, guide, was):
+                before[n] = {r[5] for r in now if r[5]}, any("판매" in r[1] or "취보선루에 있음" in r[1] for r in now)
+            for n, now, _, _ in guide_tasks(name, ids, guide, new):
+                live, sold = before.get(n, (set(), False))
+                hit = next((r for r in now if r[5] and r[5] not in live), None) or (None if sold else next((r for r in now if "판매" in r[1] or "취보선루에 있음" in r[1]), None))
+                if hit:
+                    out.append((n, hit))
+    return out
 
 
 OPT_FIELDS.setdefault("WorldUnitDynData", []).extend(["playerView", "propGridNum", "spMax"] + list(BASIS.values()))
@@ -1991,6 +2088,13 @@ class Engine:
         if handles:
             self._run_main([(self.export("il2cpp_gchandle_free"), h, 0, 0, 0, 0) for h in handles])
 
+    def _store(self, *refs):
+        """게임 객체의 칸에 다른 객체를 넣는다. refs: (주인 객체, 칸 주소, 넣을 객체).
+        주소만 직접 쓰면 게임의 메모리 정리가 새 객체를 쓰는 줄 모르고 지워 버리므로, 반드시 이 함수로 넣는다"""
+        self._run_main([(self.export("il2cpp_gc_wbarrier_set_field"), o, at, v, 0, 0) for o, at, v in refs])
+        if any(self.mem.u64(at) != v for _, at, v in refs):
+            raise TrainerError("게임에 값을 넣지 못했습니다.")
+
     @contextlib.contextmanager
     def _objs(self, *specs):
         """게임 객체를 만들어 쓰는 동안 고정한다. ("obj", 클래스) 또는 ("str", 문자열)"""
@@ -2292,7 +2396,8 @@ class Engine:
                 s = self._p(x, "DataProps/PropsData", "soleID")
                 if s and m.string(s) in on:
                     gear.append(m.i32(self._p(x, "DataProps/PropsData", "values") + 0x24))
-            return {"born": [luck(x) if x else (0, -1) for x in born], "lucks": [luck(x) for x in more], "worn": worn,
+            u = self._p(self._info(p), "DataUnit/UnitInfoData", "unitID")
+            return {"unit": m.string(u) if u else "", "born": [luck(x) if x else (0, -1) for x in born], "lucks": [luck(x) for x in more], "worn": worn,
                     "known": [(s, self._martial_row(v)) for s, v in all_.items() if s not in rest + abil], "gear": gear}
 
     @staticmethod
@@ -2401,6 +2506,80 @@ class Engine:
                 raise TrainerError("배우기는 했지만 장착하지 못했습니다. %s" % e)
             return got[0]
 
+    def apply_build(self, uid, rows):
+        """저장해 둔 구성대로 장착한다. rows: [(칸 이름, 종류, 칸 번호, 고유 ID(빈 칸은 빈 글자), 무예 번호)].
+
+        그 무예를 버렸으면 같은 무예 가운데 경지와 숙련도가 가장 높은 것을 쓰고, 그것도 없으면 그 칸은 그대로 둔다. 반환: 못 한 것 [(칸 이름, 까닭)]"""
+        with self.lock:
+            p, bad, want, names = self._person(uid), [], {}, {}
+            all_ = self._learned(p)
+            mine = {s: self._martial_row(v) for s, v in all_.items()}
+            rest, abil = self._worn(p)
+            now = {(t, 0): s for (_, t), s in zip(PARTS, rest)}
+            now.update({(4, i): s for i, s in enumerate(abil)})
+            held = {r[3] for r in rows if r[3] in mine}
+            for part, kind, at, sole, base in rows:
+                if (kind, at) not in now:
+                    if sole:
+                        bad.append((part, "지금은 없는 칸입니다."))
+                    continue
+                if sole and sole not in mine:
+                    same = [s for s, r in mine.items() if r[:2] == (kind, base) and s not in held]
+                    if not same:
+                        bad.append((part, "그 무예를 더 이상 가지고 있지 않습니다."))
+                        continue
+                    sole = max(same, key=lambda s: mine[s][2:])
+                    held.add(sole)
+                want[kind, at], names[kind, at] = sole, part
+            new = set(want.values()) - {""}
+            for (kind, at), s in now.items():      # 옮겨 갈 것이 있을 수 있어 모두 푼 다음에 장착한다
+                if s and s != want.get((kind, at), "" if s in new else s):
+                    self.unequip_martial(uid, kind, at)
+
+            def put(at, s):
+                self._action(p, "UnitActionMartialEquip", "MartialEquip", [("o", all_[s]), ("i", at)],
+                             {0x3D: "심법 점수가 모자랍니다.", 0x3F: "같은 종류의 심법을 다른 칸에 장착하고 있습니다.", 10: "높은 경지 무예의 장착 한도를 넘었습니다."})
+                rest, abil = self._worn(p)
+                if s not in rest + abil:
+                    raise TrainerError("게임이 장착을 허락하지 않았습니다.")
+            for (kind, at), s in want.items():
+                if not s or s == now[kind, at]:
+                    continue
+                try:
+                    put(at, s)
+                except TrainerError as e:
+                    if "응답하지" in str(e):
+                        raise
+                    bad.append((names[kind, at], str(e)))
+                    was = now[kind, at]
+                    if was and was not in new:      # 원래 있던 것이라도 되돌린다
+                        try:
+                            put(at, was)
+                        except TrainerError as x:
+                            if "응답하지" in str(x):
+                                raise
+            return bad
+
+    # ---------------- 이름
+    def read_name(self, uid=""):
+        """(성, 이름)"""
+        with self.lock:
+            a = self._p(self._p(self._info(self._person(uid)), "DataUnit/UnitInfoData", "propertyData"), "DataUnit/PropertyData", "name")
+            return tuple((self._strs(a) + ["", ""])[:2])
+
+    def set_name(self, uid, first, last):
+        """성과 이름을 바꾼다. 게임이 주인공의 이름을 바꿀 때(ModifPlayerName)와 같이 두 칸짜리 새 배열로 갈아 끼운다"""
+        with self.lock:
+            m, pr = self.mem, self._p(self._info(self._person(uid)), "DataUnit/UnitInfoData", "propertyData")
+            with self._objs(("str", first), ("str", last)) as (a, b):
+                (arr, h), = self._pin([(self.export("il2cpp_array_new"), m.u64(a), 2)])
+                try:
+                    if not arr or m.i32(arr + 0x18) != 2:
+                        raise TrainerError("이름을 바꾸지 못했습니다.")
+                    self._store((arr, arr + 0x20, a), (arr, arr + 0x28, b), (pr, pr + self.o("DataUnit/PropertyData", "name"), arr))
+                finally:
+                    self._free([h])
+
     def replace_luck(self, uid, old, new):
         """운명을 다른 것으로 바꾼다. 추가에 실패하면 원래 것을 되돌린다"""
         with self.lock:
@@ -2456,7 +2635,7 @@ class Engine:
                     if old in held:
                         self._invoke("CreateLuck", p, [("o", was)])
                     raise
-                m.w_u64(a + 0x20 + 8 * index, x)
+                self._store((a, a + 0x20 + 8 * index, x))
 
     def position(self):
         with self.lock:
@@ -3870,9 +4049,10 @@ class Engine:
             m, data = self.mem, self._p(self._game(), "game", "data")
             gr, mp = (m.u64(self._p(data, "DataMgr", f) + 0x18) for f in ("dataGrid", "dataMap"))
             oa, od = (self.o("DataGrid/GridData", f) for f in ("areaBaseID", "decorateID"))
-            area, grounds = {}, {}
+            area, grounds, cells, stuck = {}, {}, {}, set()
             for k, v in self._dict(self._p(gr, "DataGrid/Grid", "allGrid")):
                 at = (k & 0xFFFFFFFF) % 10000, (k & 0xFFFFFFFF) // 10000      # 칸 번호 = 세로 * 10000 + 가로
+                cells[at] = v
                 area[at] = m.i32(v + oa)
                 kind = GROUNDS.get(m.i32(v + od) // 10)
                 if kind:
@@ -3883,6 +4063,11 @@ class Engine:
                     at = struct.unpack("<ii", m.read(v + self.o(E, "originPoint"), 8))
                     n = m.i32(v + self.o(E, "id"))      # 1001~1014는 1101~1114와 같은 대요수의 다른 사건 번호
                     events.append((m.string(self._p(v, E, "soleID")), n + 100 if 1001 <= n <= 1014 else n) + at + (area.get(at, 0),))
+            wall = self.o("DataGrid/GridData", "_isBlock")
+            for sole, _, x, y, _ in events:      # 옆 칸까지 모두 막혀 있으면 갈 수 없다
+                near = [cells[a, b] for a in (x - 1, x, x + 1) for b in (y - 1, y, y + 1) if (a, b) in cells]
+                if near and all(m.u8(v + wall) for v in near):
+                    stuck.add(sole)
             shops, mine = [], None      # 주인공이 가입한 종문
             if ("DataUnit/UnitInfoData", "schoolID") in self.off:
                 v = m.u64(self._info(self._need_player()) + self.off["DataUnit/UnitInfoData", "schoolID"])
@@ -3921,7 +4106,7 @@ class Engine:
                         bag[pid] = bag.get(pid, 0) + n
             pr = self._p(self._info(unit), "DataUnit/UnitInfoData", "propertyData")
             gid = m.i32(pr + self.o("DataUnit/PropertyData", "gradeID"))
-            return {"me": self.position(), "at": self.phases.get(gid, (1, 1)), "realm": self.grades.get(gid, (1, ""))[1], "grounds": grounds, "events": events, "shops": shops, "bag": bag,
+            return {"me": self.position(), "at": self.phases.get(gid, (1, 1)), "realm": self.grades.get(gid, (1, ""))[1], "grounds": grounds, "events": events, "stuck": stuck, "shops": shops, "bag": bag,
                     "steps": {v: area.get(v, 0) for v in [x[3:] for _, s in STEPS.values() for x in s] + list(KING_AT.values()) + [v[1:] for v in CORES.values()]}, **self._finals(unit, uid)}
 
     def _finals(self, unit, uid):
@@ -3942,6 +4127,20 @@ class Engine:
         finally:
             self._free([x[1] for x in res])
         return {"attrs": out, "sp": out.pop("spMax", 0)}
+
+    def month(self):
+        """시작한 뒤 지난 달 수. 달을 넘기는 중이면 None"""
+        with self.lock:
+            m, run = self.mem, self._p(self._p(self._game(), "game", "world"), "WorldMgr", "run")
+            if not run or m.u8(run + self.o("WorldRunMgr", "mIsRunning")):
+                return None
+            return m.i32(self._world_data() + self.o("DataWorld/World", "worldDay")) // max(m.i32(run + self.o("WorldRunMgr", "roundDayMax")) + 1, 1)
+
+    def tip(self, text, seconds=7.0):
+        """게임 화면에 안내 글을 잠깐 띄운다"""
+        with self.lock:
+            with self._objs(("str", text)) as (s,):
+                self._invoke("Tip", 0, [("o", s), ("f", seconds)])
 
     def teleport_near(self, x, y):
         """순간이동. 바다처럼 게임이 막아 둔 칸이면 가장 가까운 갈 수 있는 칸으로 간다. 반환: 도착한 칸"""

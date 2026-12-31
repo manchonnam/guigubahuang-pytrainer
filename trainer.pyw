@@ -16,7 +16,7 @@ from tkinter import filedialog, font as tkfont, messagebox, simpledialog, ttk
 HERE = os.path.dirname(os.path.abspath(__file__))
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, HERE)
-from engine import brew_text, craft_ready, craft_text, guide_block, guide_ready, guide_spots, guide_text, ATTRS, BREAK_COUNT, HINTS, STEPS, HOOKS, METHODS, TYPED, LOOK_Y, LOOKS, RELATIONS, SCHOOL, SKILL_KIND, TABLES, Engine, TrainerError, find_pid  # noqa: E402
+from engine import brew_text, craft_ready, craft_text, guide_block, guide_news, guide_ready, guide_route, guide_spots, guide_text, ATTRS, BREAK_COUNT, HINTS, STEPS, HOOKS, METHODS, TYPED, LOOK_Y, LOOKS, RELATIONS, SCHOOL, SKILL_KIND, TABLES, Engine, TrainerError, find_pid  # noqa: E402
 from mods import ModIndex, clean, find_game, norm  # noqa: E402
 import updater  # noqa: E402
 from diag import Diary  # noqa: E402
@@ -25,6 +25,7 @@ DATA = updater.data_dir()      # 설정과 기록을 두는 곳 (EXE일 때는 �
 STATE = os.path.join(DATA, "settings.json")
 KOREAN = os.path.join(HERE, "korean.json")      # 한글 교정 문구
 LOOK_FILE = os.path.join(DATA, "looks.json")    # 외형 프리셋
+BUILD_FILE = os.path.join(DATA, "builds.json")  # 무예·심법 빌드
 GAME_URL = "steam://rungameid/1468810"
 UPDATE_EVERY = 60 * 60 * 1000      # 켜 둔 동안 새 버전을 다시 확인하는 간격 (1시간)
 # 테마: 배경, 카드, 글자, 보조 글자, 강조, 버튼, 버튼 위에 마우스, 테두리, 스크롤, 스크롤 위에 마우스, 상태 점(연결, 대기, 오류, 꺼짐), 선택한 항목, 체크 표시
@@ -297,7 +298,8 @@ class Settings:
                   "kind": "전체", "grade": "내 경지", "quality": QUALITY[5], "extra": "호요", "npc_view": NPC_VIEWS[0],
                   "theme": "블랙", "auto_update": True, "map_speed": 6.0, "train_rate": 10, "heart_rate": 10, "view_range": 20, "bag_size": 300, "view_base": None, "far_view": 3.0, "money": "100000", "level": LEVELS[0], "relic": RELICS[1],
                   "intimacy": "1000", "pisces": "10", "start_lucks": START_LUCKS, "picker": "", "npc_learn": True, "school": "전체", "item_group": "전체", "item_sub": "전체", "item_realm": "전체", "item_grade": "전체", "break_set": "", "click_key": "Ctrl",
-                  "luck_group": "전체", "luck_grade": "전체", "sort": {}, "split": {}, "chooser": "", "guide_goal": ""}
+                  "luck_group": "전체", "luck_grade": "전체", "sort": {}, "split": {}, "chooser": "", "guide_goal": "", "guide_watch": True, "seen_version": ""}
+        self.fresh = not os.path.exists(STATE)      # 처음 쓰는 사람
         try:
             with open(STATE, encoding="utf-8") as f:
                 self.d.update(json.load(f))
@@ -336,32 +338,40 @@ class Settings:
 
 class Looks:
     """외형 프리셋 목록. 바뀔 때마다 즉시 저장한다. 항목: {name, sex, parts, no, y, saved}"""
+    KEY = "looks"
+
+    @staticmethod
+    def path():
+        return LOOK_FILE
+
+    @staticmethod
+    def fits(x):
+        return (isinstance(x["name"], str) and x["sex"] in SEX and set(x["parts"]) == {k for k, _ in LOOKS} and set(x["y"]) <= set(LOOK_Y)
+                and all(type(v) is int for g in ("parts", "no", "y") for v in x[g].values()))
 
     def __init__(self):
-        self.d = []
+        self.d, path = [], self.path()
         try:
-            with open(LOOK_FILE, encoding="utf-8") as f:
-                d = json.load(f)["looks"]
-            keys = {k for k, _ in LOOKS}
-            for x in d:
-                if not (isinstance(x["name"], str) and x["sex"] in SEX and set(x["parts"]) == keys and set(x["y"]) <= set(LOOK_Y)
-                        and all(type(v) is int for g in ("parts", "no", "y") for v in x[g].values())):
-                    raise ValueError
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)[self.KEY]
+            if not all([self.fits(x) for x in d]):
+                raise ValueError
             self.d = d
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             try:                              # 읽지 못한 파일은 덮어쓰지 않고 따로 남긴다
-                os.replace(LOOK_FILE, LOOK_FILE + ".bad")
+                os.replace(path, path + ".bad")
             except OSError:
                 pass
 
     def save(self):
         """저장에 성공했는지"""
         try:
-            with open(LOOK_FILE + ".tmp", "w", encoding="utf-8") as f:
-                json.dump({"looks": self.d}, f, ensure_ascii=False, indent=1)
-            os.replace(LOOK_FILE + ".tmp", LOOK_FILE)
+            path = self.path()
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({self.KEY: self.d}, f, ensure_ascii=False, indent=1)
+            os.replace(path + ".tmp", path)
             return True
         except OSError:
             return False
@@ -370,8 +380,62 @@ class Looks:
         return next((x for x in self.d if x["name"] == name), None)
 
 
+class Builds(Looks):
+    """장착한 무예·심법 구성. 항목: {name, unit, saved, worn}. unit: 인물의 고유 ID (주인공도 세이브마다 다르다), worn: [[칸 이름, 종류, 칸 번호, 고유 ID, 무예 번호, 보여 줄 글]]"""
+    KEY = "builds"
+
+    @staticmethod
+    def path():
+        return BUILD_FILE
+
+    @staticmethod
+    def fits(x):
+        return all(isinstance(x[k], str) for k in ("name", "unit", "saved")) and all([type(v) for v in r] == [str, int, int, str, int, str] for r in x["worn"])
+
+    def of(self, unit):
+        return [x for x in self.d if x["unit"] == unit]
+
+
+class Toast:
+    """화면 오른쪽 아래에 잠깐 떴다 사라지는 알림. 게임의 입력을 빼앗지 않는다"""
+    now = None
+
+    def __init__(self, app, title, text, click):
+        if Toast.now:
+            Toast.now.close()
+        c, w = app.col, tk.Toplevel(app.root)
+        Toast.now, self.w = self, w
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg=c["acc"])
+        f = tk.Frame(w, bg=c["card"], padx=16, pady=12)
+        f.pack(padx=2, pady=2)
+        tk.Label(f, text=title, bg=c["card"], fg=c["acc"], font=(FONT, 13, "bold"), justify="left").pack(anchor="w")
+        tk.Label(f, text=text, bg=c["card"], fg=c["fg"], font=(FONT, 11), justify="left", wraplength=420).pack(anchor="w", pady=(6, 0))
+        w.update_idletasks()
+        u = ctypes.windll.user32
+        h = u.GetParent(w.winfo_id()) or w.winfo_id()
+        u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x08000000)      # WS_EX_NOACTIVATE
+        r = (ctypes.c_long * 4)()
+        u.SystemParametersInfoW(48, 0, r, 0)      # 작업 표시줄을 뺀 화면
+        w.geometry("+%d+%d" % (r[2] - w.winfo_reqwidth() - 16, r[3] - w.winfo_reqheight() - 16))
+        w.deiconify()
+        for x in (f, *f.winfo_children()):
+            x.bind("<Button-1>", lambda e: (self.close(), click()))
+        self.job = w.after(12000, self.close)
+
+    def close(self):
+        if Toast.now is self:
+            Toast.now = None
+        if self.w.winfo_exists():
+            self.w.after_cancel(self.job)
+            self.w.destroy()
+
+
 NPC_VIEWS = ["월드", "대화·이벤트"]
 SEX = {1: "남", 2: "여"}
+NAME_MAX = 12      # 성과 이름 각각의 글자 수
 NONAME = "(이름 없음)"
 
 
@@ -479,6 +543,7 @@ class Worker(threading.Thread):
         self.left = False      # 세이브에서 나갔다가 아직 다시 들어오지 않음
         self.on_fates, self.fates_at = None, 0.0     # 고른 운명의 설명을 모를 때 목록을 받아 갈 함수
         self.map_speed, self.far_view, self.tuned = 6.0, 3.0, False      # tuned: 지도 값을 바꿔 둔 상태
+        self.month, self.month_at = None, 0.0      # 마지막으로 본 달 (None이면 아직 모름)
         self.click_key, self.auction_at = 0x11, 0.0      # auction_at: 경매장을 다음에 볼 시각
 
     def do(self, fn, done=None):
@@ -613,7 +678,7 @@ class Worker(threading.Thread):
             self.applied, self.failed, self.drop_applied, self.rates_applied = {}, set(), None, None
             self.ready_since, self.names_done, self.speed_dirty, self.tuned = None, False, False, False
             self.healed, self.marks, self.still, self.watch_at = False, {}, 0, 0.0
-            self.guarded = False
+            self.guarded, self.month = False, None
             if time.time() - self.quit_at < 5:      # 꺼지는 중인 게임에 다시 붙으려다 연결 오류를 내지 않게
                 self.post("status", ("off", "게임을 기다리는 중 (게임 실행 후 약 20초 뒤 연결)"))
                 return
@@ -640,7 +705,7 @@ class Worker(threading.Thread):
             if self.ready_since is not None:
                 self.post("leave", None)      # 세이브에서 나감
                 self.left = True
-            self.ready_since = None
+            self.ready_since = self.month = None
             self.post("status", ("wait", "연결됨 · 세이브를 불러오면 기능이 적용됩니다"))
             return
         now = time.time()
@@ -716,6 +781,17 @@ class Worker(threading.Thread):
             if g != self.my_grade:
                 self.my_grade = g
                 self.post("mygrade", g)
+        if now >= self.month_at:
+            self.month_at = now + 1
+            try:
+                v = e.month()
+            except TrainerError as x:      # 화면을 옮기는 중 등
+                self.month_at = now + 15
+                self.note("달 확인을 미룸", x)
+                return
+            if v is not None and v != self.month:
+                self.month, first = v, self.month is None
+                self.post("month", first)      # first: 세이브를 불러온 뒤 처음 본 달
 
 
 class App:
@@ -760,6 +836,7 @@ class App:
         self.worker.start()
         root.after(60, self._pump)
         root.after(300, lambda: self._auto_update(True))
+        root.after(600, self._show_changes)
 
     # ---------------- 화면
     def _style(self):
@@ -1095,14 +1172,31 @@ class App:
         self.face_box.pack(side="left")
         info = ttk.Frame(top)
         info.pack(side="left", fill="both", expand=True, padx=(12, 0))
-        self.person_name = ttk.Label(info, text="인물을 골라 주세요", style="Head.TLabel", wraplength=260)
-        self.person_name.pack(anchor="w")
+        f = ttk.Frame(info)
+        f.pack(fill="x")
+        self.person_name = ttk.Label(f, text="인물을 골라 주세요", style="Head.TLabel", wraplength=260)
+        self.person_name.pack(side="left")
+        b = ttk.Button(f, text="이름 바꾸기…", style="Small.TButton", command=self._rename_person)
+        b.pack(side="left", padx=10)
+        Tip(self, b, "주인공이나 NPC의 성과 이름을 바꿉니다. 게임을 저장하면 세이브에 남습니다. 이미 적힌 지난 기록과 편지의 이름은 그대로입니다.")
         self.person_info = ttk.Label(info, style="Sub.TLabel", justify="left")
         self.person_info.pack(anchor="w", pady=(6, 12))
         ttk.Button(info, text="바꾼 값 적용", style="Go.TButton", command=self._apply_attrs).pack(anchor="w")
         ttk.Button(info, text="다시 불러오기", command=lambda: self._show_person(self.person or "")).pack(anchor="w", pady=8)
         ttk.Label(info, text="기본값입니다. 장비·운명 보너스는 별도로 더해집니다.", style="Sub.TLabel", wraplength=260).pack(anchor="w")
         box = self._scroll(side)
+        f = ttk.Frame(box)
+        f.pack(fill="x", pady=(0, 8))
+        ttk.Label(f, text="빌드", style="Head.TLabel").pack(side="left")
+        self.builds, self.build = Builds(), tk.StringVar()
+        self.build_box = self._combo(f, self.build, [], 18)
+        Tip(self, self.build_box, "저장해 둔 무예·심법 구성입니다. 고른 인물에게 저장한 것만 나옵니다.")
+        for n, fn, tip in (("장착", self._use_build, "고른 빌드대로 무예·심법을 한 번에 바꿔 장착합니다. 빼낸 것은 배운 것으로 남습니다."),
+                           ("지금 구성 저장…", self._save_build, "지금 장착한 무예·심법 구성에 이름을 붙여 저장합니다. 같은 이름이 있으면 덮어씁니다."),
+                           ("삭제", self._del_build, "고른 빌드를 목록에서 지웁니다. 장착한 것은 바뀌지 않습니다.")):
+            b = ttk.Button(f, text=n, style="Small.TButton", command=fn)
+            b.pack(side="left", padx=(4, 0))
+            Tip(self, b, tip)
         self.prof_box = ttk.Frame(box)
         self.prof_box.pack(fill="x", padx=(0, 8))
         ttk.Label(box, text="능력치", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
@@ -1470,6 +1564,46 @@ class App:
         if self.auto.get():
             self._check_update(False, first)
         self.root.after(UPDATE_EVERY, self._auto_update)
+
+    def _show_changes(self):
+        """업데이트한 뒤 처음 켰으면 바뀐 내용을 보여 준다. [확인]을 누르거나 창을 닫아야 본 것으로 친다"""
+        now, seen = updater.current(HERE), self.st.d["seen_version"]
+        rows = [] if self.st.fresh or seen == now or self.restart else updater.changes(seen if isinstance(seen, str) else "", HERE)
+        if not rows:
+            self.st.set("seen_version", now)
+            return
+        c = self.col
+        w = self.changes = tk.Toplevel(self.root, bg=c["bg"])
+        w.withdraw()
+        w.title("업데이트 내용")
+        w.transient(self.root)
+        f = ttk.Frame(w, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="v%s 버전으로 업데이트되었습니다" % now, style="Head.TLabel").pack(anchor="w", pady=(0, 10))
+
+        def ok():
+            self.st.set("seen_version", now)
+            w.destroy()
+        ttk.Button(f, text="확인", style="Go.TButton", command=ok).pack(side="bottom", anchor="e", pady=(12, 0))
+        bar = ttk.Scrollbar(f)
+        bar.pack(side="right", fill="y")
+        x = w.text = tk.Text(f, wrap="word", bg=c["card"], fg=c["fg"], font=(FONT, 12), relief="flat", padx=14, pady=10, spacing3=6, yscrollcommand=bar.set)
+        x.pack(fill="both", expand=True)
+        bar.configure(command=x.yview)
+        x.tag_configure("v", foreground=c["acc"], font=(FONT, 13, "bold"))
+        x.tag_configure("line", lmargin2=16)
+        for i, (v, lines) in enumerate(rows):
+            if len(rows) > 1:
+                x.insert("end", ("\n" if i else "") + "v%s\n" % v, "v")
+            for s in lines:
+                x.insert("end", "· %s\n" % s, "line")
+        x.configure(state="disabled")
+        w.protocol("WM_DELETE_WINDOW", ok)
+        w.bind("<Escape>", lambda e: ok())
+        w.bind("<Return>", lambda e: ok())
+        w.geometry("680x460+%d+%d" % (self.root.winfo_rootx() + max((self.root.winfo_width() - 680) // 2, 0), self.root.winfo_rooty() + 120))
+        w.deiconify()
+        w.lift()
 
     def _check_update(self, manual, first=False):
         """manual: 버튼으로 확인. first: 켠 직후라 설치 뒤 바로 다시 시작해도 되는 때"""
@@ -2148,6 +2282,7 @@ class App:
         for x in self.prof_box.winfo_children():
             x.destroy()
         self.prof_chips, d = {}, self.prof
+        self._fill_builds()
         if not d:
             ttk.Label(self.prof_box, text="장착과 운명은 세이브를 불러오면 여기에 나옵니다.", style="Sub.TLabel").pack(anchor="w")
             return
@@ -2199,6 +2334,126 @@ class App:
             if not rows:
                 f.add(ttk.Label(f, text="없음", style="Sub.TLabel"))
             f.lay()
+
+    def _fill_builds(self):
+        names = [x["name"] for x in self.builds.of(self.prof["unit"])] if self.prof and self.prof.get("unit") else []
+        self.build_box.configure(values=names)
+        if self.build.get() not in names:
+            self.build.set(names[0] if names else "")
+
+    def _build_now(self):
+        return next((x for x in self.builds.of((self.prof or {}).get("unit", "")) if x["name"] == self.build.get()), None)
+
+    def _save_build(self):
+        d = self.prof
+        if not d or not d.get("unit"):
+            self.say("먼저 목록에서 인물을 골라 주세요.")
+            return
+        worn = []
+        for part, kind, at, sole, row in d["worn"]:
+            r = self._martial_base(kind, row[1]) if row else None
+            worn.append([part, kind, at, sole if row else "", row[1] if row else 0, r[1] if r else ""])
+        if not any(x[3] for x in worn):
+            self.say("장착한 무예나 심법이 없어 저장할 것이 없습니다.")
+            return
+        name = simpledialog.askstring("빌드 저장", "빌드 이름 (예: 보스용, 사냥용)", parent=self.root, initialvalue=self.build.get())
+        name = (name or "").strip()[:30]
+        if not name:
+            return
+        old = next((x for x in self.builds.of(d["unit"]) if x["name"] == name), None)
+        if old and not messagebox.askyesno("빌드 저장", "'%s' 빌드가 이미 있습니다. 지금 구성으로 덮어쓸까요?" % name, parent=self.root):
+            return
+        new = {"name": name, "unit": d["unit"], "saved": time.strftime("%Y-%m-%d %H:%M"), "worn": worn}
+        if old:
+            old.update(new)
+        else:
+            self.builds.d.append(new)
+        self.build.set(name)
+        self._builds_changed("'%s' 빌드를 저장했습니다. (무예·심법 %d개)" % (name, sum(1 for x in worn if x[3])))
+
+    def _builds_changed(self, msg):
+        self.say(msg if self.builds.save() else "빌드를 파일에 저장하지 못했습니다. 폴더 쓰기 권한을 확인해 주세요.")
+        self._fill_builds()
+
+    def _del_build(self):
+        x = self._build_now()
+        if x and self._sure("'%s' 빌드를 삭제할까요?" % x["name"]):
+            self.builds.d.remove(x)
+            self._builds_changed("'%s' 빌드를 삭제했습니다." % x["name"])
+
+    def _use_build(self):
+        x, uid, e = self._build_now(), self.person or "", self.worker.eng
+        if not x:
+            self.say("이 인물에게 저장한 빌드가 없습니다. 먼저 '지금 구성 저장…'을 눌러 주세요.")
+            return
+        rows = [tuple(r[:5]) for r in x["worn"]]
+        label = {r[0]: r[5] for r in x["worn"]}
+
+        def msg(bad):
+            if bad:
+                messagebox.showwarning("빌드 장착", "아래 칸은 장착하지 못했습니다.\n\n" + "\n".join("· %s%s: %s" % (p, " (%s)" % label[p] if label.get(p) else "", why) for p, why in bad), parent=self.root)
+            return "'%s' 빌드를 장착했습니다.%s" % (x["name"], " 못 한 칸 %d개" % len(bad) if bad else "")
+        self._edit(lambda: e.apply_build(uid, rows), msg)
+
+    def _rename_person(self):
+        """성과 이름을 적는 작은 창"""
+        uid, e = self.person, self.worker.eng
+        if uid is None:
+            self.say("먼저 목록에서 인물을 골라 주세요.")
+            return
+
+        def show(now):
+            c = self.col
+            w = self.renamer = tk.Toplevel(self.root, bg=c["bg"])
+            w.title("이름 바꾸기")
+            w.transient(self.root)
+            w.resizable(False, False)
+            w.geometry("+%d+%d" % (self.root.winfo_rootx() + 520, self.root.winfo_rooty() + 180))
+            f = ttk.Frame(w, padding=16)
+            f.pack()
+            ttk.Label(f, text="지금 이름: %s" % ("".join(now) or NONAME)).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+            w.vars, both = [tk.StringVar(value=x.strip()) for x in now], all(x.strip() for x in now)
+            w.gap = tk.BooleanVar(value=not both or now[0] != now[0].rstrip() or now[1] != now[1].lstrip())      # 게임은 '영 ' + '호충'처럼 띄어쓰기를 넣어 저장한다
+            for i, (n, v) in enumerate(zip(("성", "이름"), w.vars)):
+                ttk.Label(f, text=n).grid(row=i + 1, column=0, sticky="e", padx=(0, 8), pady=3)
+                x = ttk.Entry(f, textvariable=v, width=20)
+                x.grid(row=i + 1, column=1, sticky="w")
+                x.bind("<Return>", lambda e: go())
+                if i:
+                    x.focus_set()
+            note = ttk.Label(f, text="한쪽은 비워도 됩니다. 각각 %d글자까지입니다." % NAME_MAX, style="Sub.TLabel")
+            note.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 4))
+            ttk.Checkbutton(f, text="성과 이름 사이 띄어쓰기", variable=w.gap).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 10))
+
+            def go():
+                a, b = (v.get().strip() for v in w.vars)
+                bad = "이름을 적어 주세요." if not a + b else "각각 %d글자까지 쓸 수 있습니다." % NAME_MAX if max(len(a), len(b)) > NAME_MAX else \
+                    "쓸 수 없는 글자가 있습니다: < > | , _ \\ \" { } # $ &" if re.search(r'[<>|,_\\"{}#$&\x00-\x1f]', a + b) else ""
+                if bad:
+                    note.configure(text=bad, foreground=self.col["bad"])
+                    return
+                a += " " if a and b and w.gap.get() else ""
+                w.destroy()
+                if a + b != "".join(now):
+                    self.worker.do(lambda: e.set_name(uid, a, b), lambda _: done(a + b))
+
+            def done(name):
+                self.people = [r[:1] + (name,) + r[2:] if r[0] == uid else r for r in self.people]
+                self.npcs = [r[:1] + (name,) + r[2:] if r[0] == uid else r for r in self.npcs]
+                self._fill_npcs()
+                self._fill_people()
+                self._mark_person()
+                if uid == self.person:
+                    self._person_head()
+                    self._set_to(uid, name)
+                self.say("이름을 바꿨습니다: %s → %s. 게임을 저장해야 남습니다." % ("".join(now) or NONAME, name))
+            b = ttk.Frame(f)
+            b.grid(row=5, column=0, columnspan=2, sticky="e")
+            ttk.Button(b, text="바꾸기", style="Go.TButton", command=go).pack(side="left", padx=8)
+            ttk.Button(b, text="취소", command=w.destroy).pack(side="left")
+            w.go = go
+            w.lift()
+        self.worker.do(lambda: e.read_name(uid), show)
 
     def _luck_name(self, i):
         """운명 번호의 (이름, 구분, 등급, 설명)"""
@@ -2704,6 +2959,10 @@ class App:
         self.guide_goal, self.guide_goals = tk.StringVar(value=GOAL_NEXT), {}
         self.guide_box = self._combo(bar, self.guide_goal, [GOAL_NEXT], 30, self._guide_pick)
         ttk.Button(bar, text="새로고침", command=self._guide_load).pack(side="left", padx=4)
+        self.guide_watch = tk.BooleanVar(value=bool(self.st.d["guide_watch"]))
+        b = ttk.Checkbutton(bar, text="달이 바뀌면 알림", variable=self.guide_watch, command=lambda: self.st.set("guide_watch", self.guide_watch.get()))
+        b.pack(side="left", padx=8)
+        Tip(self, b, "달이 바뀔 때, 목표 돌파에 부족한 재료의 대요수가 새로 나타나거나 파는 곳이 새로 생기면 게임 화면과 화면 오른쪽 아래에 알려 줍니다. 다른 탭을 보고 있어도 알려 줍니다.")
         pw, (left, right) = self._split(p, "guide", first=.45, low=340)
         pw.pack(fill="both", expand=True)
         left, right = [ttk.Frame(x) for x in (left, right)]
@@ -2711,7 +2970,10 @@ class App:
         right.pack(fill="both", expand=True, padx=(10, 0))
         top = ttk.Label(left, text="자질을 누르면 지금 쓸 수 있는 아이템만 나옵니다. 흐린 자질은 지금 쓸 것이 없습니다.", style="Sub.TLabel", justify="left")
         top.pack(fill="x")
+        self.guide_hint = top
         top.bind("<Configure>", lambda e: top.configure(wraplength=max(e.width - 4, 200)))
+        self.guide_fresh = ttk.Label(left, justify="left")      # 달이 바뀌어 새로 구할 수 있게 된 것
+        self.guide_fresh.bind("<Configure>", lambda e: self.guide_fresh.configure(wraplength=max(e.width - 4, 200)))
         self.guide_attrs, names = {}, dict(ATTRS)
         for title, keys in GUIDE_ATTRS:
             ttk.Label(left, text=title, style="Head.TLabel").pack(anchor="w", pady=(4, 2))
@@ -2736,6 +2998,8 @@ class App:
         self.guide_title = ttk.Label(head, text="돌파 재료", style="Head.TLabel")
         self.guide_title.pack(side="left")
         self.guide_back = ttk.Button(head, text="돌파 재료 보기", style="Small.TButton", command=lambda: self._guide_attr(None))
+        self.guide_all = ttk.Button(head, text="장보기 동선", style="Small.TButton", command=self._guide_tour)
+        Tip(self, self.guide_all, "부족한 재료를 모두 모으려면 어디를 어떤 순서로 들르면 되는지 오른쪽에 보여 줍니다. 한곳에서 여러 가지를 구할 수 있으면 묶습니다.")
         bar = ttk.Frame(left)
         bar.pack(fill="x", pady=(0, 6))
         self.gq, self.gtree = self._table(left, bar, None, self._fill_guide, (("재료", 130), ("필요", 150), ("보유", 40)), "guide")
@@ -2750,12 +3014,18 @@ class App:
         bar.pack(fill="x", pady=(0, 6))
         self.sq, self.stree = self._table(right, bar, None, self._fill_spots, (("장소", 100), ("할 일", 150), ("지역", 60), ("좌표", 60), ("거리", 40)), "spots")
         ttk.Button(bar, text="순간이동", style="Go.TButton", command=self._guide_go).pack(side="left")
+        b = ttk.Button(bar, text="다음 장소", command=self._guide_next)
+        b.pack(side="left", padx=8)
+        Tip(self, b, "장보기 동선에서 다음에 들를 곳으로 순간이동합니다. 필요한 것을 구한 뒤 다시 누르면 구한 재료를 빼고 그다음 곳으로 갑니다.")
         self.stree.bind("<Double-1>", lambda e: self._guide_go())
         self.world, self.guide_attr, self.guide_item, self.guide_job, self.guide_why = None, None, None, 0, ""
+        self.guide_route, self.guide_been, self.month_world = False, set(), None      # 동선을 보고 있는지, 동선에서 이미 들른 일들, 지난달의 지도
 
     def _guide_clear(self):
         """세이브에서 나가면 비운다"""
-        self.world, self.guide_item = None, None
+        self.world, self.guide_item, self.month_world = None, None, None
+        self.guide_been.clear()
+        self._show_fresh([])
         self.guide_realm.configure(text="")
         self._fill_guide()
         self._guide_show()
@@ -2773,26 +3043,134 @@ class App:
         def done(w):
             if job != self.guide_job or uid != self.to[0]:
                 return
-            self.world = w
-            self.guide_realm.configure(text=w["realm"])
-            names = dict(ATTRS)
-            for k, x in self.guide_attrs.items():
-                x.configure(text="%s %s" % (names[k], w["attrs"].get(k, "")))
-                x.master.after_idle(x.master.lay)
-            self._set_goals()
-            self._fill_guide()
+            self._guide_put(w)
         self.worker.do(lambda: e.guide_world(uid), done)
 
-    def _set_goals(self):
+    def _guide_put(self, w):
+        """새로 읽은 지도로 화면을 고친다"""
+        self.world = w
+        self.guide_realm.configure(text=w["realm"])
+        names = dict(ATTRS)
+        for k, x in self.guide_attrs.items():
+            x.configure(text="%s %s" % (names[k], w["attrs"].get(k, "")))
+            x.master.after_idle(x.master.lay)
+        self._set_goals()
+        self._fill_guide()
+
+    def _goals_of(self, w):
         """고를 수 있는 돌파: 지금 경지보다 뒤의 것. 같은 이름(오도)은 첫 재료로 구분한다"""
-        needs = [x for x in getattr(self.worker.eng, "guide", {}).get("needs", []) if x[0] > tuple(self.world["at"])]
-        same, self.guide_goals = [x[1] for x in needs], {}
+        needs = [x for x in getattr(self.worker.eng, "guide", {}).get("needs", []) if x[0] > tuple(w["at"])]
+        same, out = [x[1] for x in needs], {}
         for x in needs:
             n = x[1]
             if same.count(n) > 1:
                 k, fam = x[2][0]
                 n = "%s (%s%s)" % (n, self._guide_item_name(fam[0]), " 등 %d개" % k if k > 1 else "")
-            self.guide_goals[n] = x
+            out[n] = x
+        return out
+
+    def _goal_in(self, goals):
+        return goals.get(self.st.d["guide_goal"]) or next(iter(goals.values()), None)
+
+    def _guide_needs(self, w):
+        """목표 돌파에 아직 없는 재료: [(더 구할 가짓수, [(이름, 등급별 아이템 ID)])]"""
+        out, goal = [], self._goal_in(self._goals_of(w))
+        for n, fams in goal[2] if goal else ():
+            lack = [ids for ids in fams if sum(w["bag"].get(i, 0) for i in ids) < BREAK_COUNT.get(ids[0], 1)]
+            left = n - (len(fams) - len(lack))
+            lack = [(self._guide_item_name(ids), ids) for ids in lack if ids[0] in self.item_by]
+            if left > 0 and lack:
+                out.append((left, lack))
+        return out
+
+    def _guide_tour(self):
+        self.guide_route = True
+        self.gtree.selection_set(())
+        self._guide_show()
+
+    def _guide_next(self):
+        """동선의 다음 곳으로. 그사이 구한 것이 빠지도록 지도와 가방을 다시 읽는다"""
+        uid, e = self.to[0], self.worker.eng
+
+        def done(w):
+            if uid != self.to[0]:
+                return
+            self.guide_attr, self.guide_route = None, True
+            self._guide_put(w)
+            r = next((r for r in self.spots if r[7] == "go"), None)
+            if r:
+                self._guide_go(r)
+            elif self.guide_been:
+                self.guide_been.clear()
+                self.say("지금 갈 수 있는 곳을 모두 들렀습니다. 다시 누르면 아직 없는 재료를 처음부터 돕니다.")
+                self._guide_show()
+            else:
+                self.say("목표 돌파의 재료가 모두 준비됐습니다." if not self._guide_needs(w) else "부족한 재료를 지금 구할 수 있는 곳이 없습니다. 달이 바뀐 뒤 다시 확인해 주세요.")
+        self.worker.do(lambda: e.guide_world(uid), done)
+
+    def _month_seen(self, first):
+        """달이 바뀌면 지도를 다시 읽어 화면을 고치고, 새로 구할 수 있게 된 재료를 알린다. first: 세이브를 불러온 뒤 처음이라 견줄 지난달이 없음"""
+        if not first:
+            self.guide_been.clear()
+            self._show_fresh([])
+        watch, uid, e = self.guide_watch.get(), self.to[0], self.worker.eng
+        if not watch:
+            self.month_world = None
+            if not first:
+                self._guide_seen()
+            return
+
+        def read():
+            try:
+                return e.guide_world(uid)
+            except TrainerError:      # 고른 NPC가 사라졌거나 화면을 옮기는 중
+                return None
+
+        def done(w):
+            old, self.month_world = self.month_world, w or self.month_world
+            if not w or not self.data:
+                return
+            if uid == self.to[0] and self.world and self.nb.tab("current", "text") == "육성":
+                self._guide_put(w)
+            if old and not first:
+                self._tell_news(guide_news(self._guide_needs(w), e.guide, old, w))
+        self.worker.do(read, done)
+
+    def _tell_news(self, news):
+        if not news:
+            return
+        area, e, at = self.worker.eng.guide["area"], self.worker.eng, {}
+        for n, r in news:      # 한곳에서 여러 가지를 구하면 한 줄로
+            at.setdefault(r, []).append(n)
+        news = [(", ".join(n), r) for r, n in at.items()]
+        text = ["%s: %s, %s (%s %d, %d)" % (n, r[0], r[1], area.get(r[2], ""), r[3], r[4]) for n, r in news]
+        self._show_fresh(text)
+        more = ["외 %d가지" % (len(text) - 4)] if len(text) > 4 else []
+        Toast(self, "새로 구할 수 있는 돌파 재료", "\n".join(text[:4] + more), self._open_guide)
+        self.say("새로 구할 수 있는 돌파 재료: " + ", ".join(n for n, _ in news))
+
+        def tip():
+            try:
+                for n, r in news[:3]:
+                    e.tip("%s: %s (%s %d, %d)" % (n, r[0], area.get(r[2], ""), r[3], r[4]))
+            except TrainerError as x:      # 트레이너 쪽 알림은 이미 떴다
+                self.diary.error("게임 화면 알림 실패", x)
+        self.worker.do(tip)
+
+    def _show_fresh(self, text):
+        self.guide_fresh.configure(text="이번 달 새로 구할 수 있는 것\n" + "\n".join("· " + x for x in text[:6]) if text else "", foreground=self.col["on"])
+        if text:
+            self.guide_fresh.pack(fill="x", pady=(4, 0), after=self.guide_hint)
+        else:
+            self.guide_fresh.pack_forget()
+
+    def _open_guide(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.nb.select(next(i for i in self.nb.tabs() if self.nb.tab(i, "text") == "육성"))
+
+    def _set_goals(self):
+        self.guide_goals = self._goals_of(self.world)
         self.guide_box.configure(values=[GOAL_NEXT] + list(self.guide_goals))
         old = self.st.d["guide_goal"]
         self.guide_goal.set(old if old in self.guide_goals else GOAL_NEXT)
@@ -2800,11 +3178,12 @@ class App:
     def _guide_pick(self):
         self.st.set("guide_goal", self.guide_goal.get())
         self.guide_attr = None
+        self.guide_been.clear()
         self._fill_guide()
 
     def _guide_attr(self, k):
         """k: 고른 자질. None이면 돌파 재료로 돌아간다"""
-        self.guide_attr = k
+        self.guide_attr, self.guide_route = k, False
         self._fill_guide()
 
     def _guide_ups(self, k):
@@ -2868,6 +3247,9 @@ class App:
         for k, x in self.guide_makes.items():
             x.configure(bg=c["sel"] if k == self.guide_attr else c["card"], fg="#ffffff" if k == self.guide_attr else c["fg"] if w else c["sub"])
         self.guide_back.pack_forget()
+        self.guide_all.pack_forget()
+        if not self.guide_attr:
+            self.guide_all.pack(side="left", padx=8)
         if self.guide_attr in self.guide_makes:
             self.guide_title.configure(text="만들 수 있는 법보" if self.guide_attr == "@shape" else "지금 경지에 쓸 수 있는 단약")
             self.guide_back.pack(side="left", padx=8)
@@ -2911,7 +3293,9 @@ class App:
         self._fill(self.gtree, rows, self.gq, lambda r: (self._guide_item_name(r[3]), r[1], r[2]), lambda r: "", lambda r: r[0][4][0] if r[0][4] else 0, "0", limit=0)
         keep = self.rows[str(self.gtree)]
         it = next((i for i, r in keep.items() if r[0][0] == old), None) or next(iter(keep), None)
-        if it:
+        if self.guide_route:
+            self._guide_show()
+        elif it:
             self.gtree.selection_set(it)      # 고르면 오른쪽이 따라 바뀐다
         else:
             self.guide_item = None
@@ -2921,7 +3305,23 @@ class App:
         """오른쪽: 고른 재료를 구할 수 있는 곳"""
         s = self.gtree.selection()
         self.guide_item = self.rows.get(str(self.gtree), {}).get(s[0]) if s else None
+        if self.guide_item:      # 재료를 고르면 그 재료만 보여 준다
+            self.guide_route = False
         g, r, w, self.spots = getattr(self.worker.eng, "guide", {}), self.guide_item, self.world, []
+        if self.guide_route and w and g:
+            needs = self._guide_needs(w)
+            self.spots, lost = guide_route(needs, g, w, self.guide_been)
+            go = [r for r in self.spots if r[7] == "go"]
+            self.guide_name.configure(text="장보기 동선" + (": %d곳" % len(go) if go else ""))
+            text = "목표 돌파의 재료가 모두 준비됐습니다." if not needs else "가까운 순서입니다. [다음 장소]를 누르면 차례로 순간이동합니다. 필요한 것을 구한 뒤 다시 누르세요." if go else "지금 더 갈 수 있는 곳이 없습니다."
+            if lost:
+                text += "\n지금 파는 곳이 없는 것: %s. 왼쪽에서 그 재료를 누르면 얻는 방법이 나옵니다." % ", ".join(lost)
+            self.guide_note.configure(text=text)
+            n = 0
+            for i, r in enumerate(self.spots):
+                n += r[7] == "go"
+                self.spots[i] = ({"go": "%d. " % n, "been": "(다녀옴) ", "later": "(나중에) "}[r[7]] + r[0],) + r[1:]
+            return self._fill_spots()
         if not r or not w or not g:
             self.guide_name.configure(text="구할 수 있는 곳")
             self.guide_note.configure(text=(self.guide_why if self.guide_attr else "") if w else "세이브를 불러오면 여기에 나옵니다.")
@@ -2953,8 +3353,8 @@ class App:
         if its:
             self.stree.selection_set(its[0])
 
-    def _guide_go(self):
-        r, e = self._selected(self.stree), self.worker.eng
+    def _guide_go(self, r=None):
+        r, e = r or self._selected(self.stree), self.worker.eng
         if not r:
             return
 
@@ -2964,8 +3364,11 @@ class App:
 
         def done(v):
             want, at = v
-            self.say("%s (%d, %d) 위치로 이동했습니다." % ((r[0],) + at) if want == at else
-                     "%s (%d, %d)은 게임이 막아 둔 칸이라 가장 가까운 (%d, %d)로 이동했습니다." % ((r[0],) + want + at))
+            name = re.sub(r"^(\d+\. |\(\S+\) )", "", r[0])      # 동선의 순서 표시를 뺀다
+            if len(r) > 6:
+                self.guide_been.update(r[6])
+            self.say("%s (%d, %d) 위치로 이동했습니다." % ((name,) + at) if want == at else
+                     "%s (%d, %d)은 게임이 막아 둔 칸이라 가장 가까운 (%d, %d)로 이동했습니다." % ((name,) + want + at))
             if self.world:
                 self.world["me"] = tuple(at)
                 self._guide_show()
@@ -3505,6 +3908,8 @@ class App:
                 elif k == "enter":      # 다른 세이브일 수 있으므로 인물과 장소를 새로 읽는다
                     self._load_npcs()
                     self._load_places()
+                elif k == "month":
+                    self._month_seen(v)
                 elif k == "mygrade":
                     self.my_grade = v
                     self._fill_martial()

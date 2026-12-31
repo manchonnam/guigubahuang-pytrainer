@@ -77,6 +77,20 @@ def current(folder=HERE):
         return "0"
 
 
+def changes(seen, folder=HERE):
+    """마지막으로 확인한 버전(seen) 뒤에 바뀐 내용 [(버전, [한 줄씩])]. 최신 버전부터. seen이 비면 지금 버전 것만"""
+    try:
+        with open(os.path.join(folder, "version.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        rows = [d] + (d.get("history") if isinstance(d.get("history"), list) else [])
+        rows = [(str(x["version"]), str(x.get("notes") or "")) for x in rows]
+        rows = [x for x in rows if ver(x[0]) > ver(seen)] if seen else rows[:1]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UpdateError):
+        return []
+    lines = lambda t: [x.strip() for x in re.split(r"\n|(?<=[^\d\s])\.\s+", t) if x.strip()]
+    return [(v, lines(t)) for v, t in rows if lines(t)]
+
+
 def check(folder=HERE, get=fetch):
     """새 버전이 있으면 (커밋, 정보), 없으면 None"""
     # 커밋을 먼저 고정해 받는 도중 저장소가 바뀌어도 파일이 섞이지 않게 한다

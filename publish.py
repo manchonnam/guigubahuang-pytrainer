@@ -2,6 +2,8 @@
 """고친 트레이너로 EXE를 만들어 GitHub에 새 버전으로 올린다. (PyInstaller와 GitHub CLI 로그인 필요, git은 없어도 됨)
 
 사용법:  python publish.py 1.1.0 "바뀐 내용"
+
+바뀐 내용은 업데이트 뒤 트레이너를 처음 켰을 때 팝업에 나온다. 줄바꿈이나 마침표마다 한 줄이 된다.
 """
 import base64
 import hashlib
@@ -29,12 +31,19 @@ def api(path, body=None, method=None):
     return json.loads(r.stdout)
 
 
-def build(version, out):
+def history():
+    """지금 버전과 그 이전 버전의 바뀐 내용. 여러 버전을 건너뛴 사람에게도 모두 보여 주려고 함께 올린다"""
+    with open(os.path.join(HERE, "version.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    return ([{"version": d["version"], "notes": d.get("notes", "")}] + d.get("history", []))[:10]
+
+
+def build(version, out, notes=""):
     """파이썬 없이 실행되는 EXE 한 개를 만든다. 반환: 파일 경로"""
     work = tempfile.mkdtemp(prefix="trainer_build_")
     try:
         with open(os.path.join(work, "version.json"), "w", encoding="utf-8") as f:
-            json.dump({"version": version, "notes": ""}, f)
+            json.dump({"version": version, "notes": notes, "history": history()}, f, ensure_ascii=False)
         n = (ver(version) + (0, 0, 0, 0))[:4]
         text = {"FileDescription": "귀곡팔황 트레이너", "ProductName": "귀곡팔황 트레이너", "CompanyName": "서원직", "FileVersion": version,
                 "ProductVersion": version, "OriginalFilename": EXE_NAME}
@@ -61,7 +70,7 @@ def main(version, notes):
             compile(data[n], n, "exec")
     out = tempfile.mkdtemp(prefix="trainer_exe_")
     try:
-        upload(version, notes, data, build(version, out))
+        upload(version, notes, data, build(version, out, notes))
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -70,7 +79,7 @@ def upload(version, notes, data, exe):
     gh = GH if os.path.exists(GH) else "gh"
     with open(exe, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
-    info = {"version": version, "notes": notes, "files": {n: hashlib.sha256(data[n]).hexdigest() for n in FILES}, "exe": {"sha256": digest}}
+    info = {"version": version, "notes": notes, "history": history(), "files": {n: hashlib.sha256(data[n]).hexdigest() for n in FILES}, "exe": {"sha256": digest}}
     data["version.json"] = json.dumps(info, ensure_ascii=False, indent=1).encode("utf-8")
     head = api("git/ref/heads/" + BRANCH)["object"]["sha"]
     tree = [{"path": n, "mode": "100644", "type": "blob",
